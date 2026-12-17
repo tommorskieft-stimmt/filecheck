@@ -1,0 +1,46 @@
+name: Klok
+
+# GitHub voert geplande workflows ("schedule") niet betrouwbaar uit: bij een nieuwe repo
+# soms urenlang helemaal niet, en bij drukte vallen runs weg. Deze workflow is daarom de klok:
+# hij draait maximaal 5 uur en 40 minuten, start in de meettijden elke 5 minuten de meting,
+# en start zichzelf daarna opnieuw. Een workflow_dispatch met GITHUB_TOKEN is toegestaan.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # reserve: mocht de keten ooit breken, dan start hij elke ochtend opnieuw
+    - cron: '41 3 * * 1-5'
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: klok
+  cancel-in-progress: true
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Elke 5 minuten meten
+        run: |
+          end=$((SECONDS + 20400))
+          while [ $SECONDS -lt $end ]; do
+            day=$(TZ=Europe/Amsterdam date +%u)
+            hour=$(TZ=Europe/Amsterdam date +%H | sed 's/^0//')
+            if [ "$day" -le 5 ] && [ "$hour" -ge 5 ] && [ "$hour" -lt 20 ]; then
+              gh workflow run update.yml --repo "$REPO" --ref main || echo "starten mislukt, volgende keer opnieuw"
+              sleep 300
+            else
+              sleep 600
+            fi
+          done
+
+      - name: Klok opnieuw starten
+        if: ${{ !cancelled() }}
+        run: gh workflow run ticker.yml --repo "$REPO" --ref main

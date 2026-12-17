@@ -1,0 +1,81 @@
+name: File status bijwerken
+
+on:
+  schedule:
+    # Tijden zijn UTC. Dit dekt werkdagen van 5:00 tot 20:00 in de winter
+    # en van 6:00 tot 21:00 in de zomer (Nederlandse tijd), zodat ook terugritten gemeten worden.
+    # Niet precies op het hele uur: dan is GitHub het drukst en vallen runs vaker weg.
+    - cron: '2-57/5 4-18 * * 1-5'
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write   # om metingen naar de branch "data" te pushen
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/configure-pages@v5
+
+      - name: Historie ophalen (branch data)
+        run: |
+          if git ls-remote --exit-code --heads origin data >/dev/null; then
+            git fetch --depth=20 origin data:data
+            git worktree add data-branch data
+          else
+            git worktree add --orphan -b data data-branch
+          fi
+
+      - name: NDW data ophalen
+        run: node scripts/fetch-status.mjs
+        env:
+          FILECHECK_KEY: ${{ secrets.FILECHECK_KEY }}
+
+      - name: Metingen bewaren
+        working-directory: data-branch
+        run: |
+          git config user.name "filecheck"
+          git config user.email "filecheck@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Geen nieuwe meting"
+            exit 0
+          fi
+          git commit -q -m "Meting $(date -u +%Y-%m-%dT%H:%MZ)"
+          # Als de app intussen een route heeft opgeslagen, eerst die wijziging ophalen
+          for i in 1 2 3; do
+            git push -q origin data && exit 0
+            git fetch -q --depth=20 origin data
+            git rebase -q FETCH_HEAD || { git rebase --abort; exit 1; }
+          done
+          exit 1
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

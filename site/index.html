@@ -1,0 +1,1519 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="googlebot" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Filecheck</title>
+<meta name="theme-color" content="#111111" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="light dark">
+<meta name="format-detection" content="telephone=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Filecheck">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" type="image/png">
+<script>
+  // Thema zo vroeg mogelijk zetten, zodat er geen flits van het verkeerde thema is
+  try { const t = localStorage.getItem('filecheck-theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch {}
+</script>
+<style>
+  /* Stijl van Tom's Workspace: zwart, wit en grijs; kleur alleen voor status en alleen waar het iets zegt.
+     --green/--orange/--red/--grey zijn vullingen, de *-ink varianten zijn voor tekst. Ritme op 4px. */
+  :root {
+    color-scheme: light;
+    --ink: #000; --ink-2: #434343; --muted: #6b6b6b; --ink-4: #8f8f8f; --on-ink: #fff;
+    --bg: #fff; --side: #f6f6f5; --line: #e6e6e6; --line-2: #eeeeec; --field: rgba(0, 0, 0, .32);
+    --green: #2f9e66; --orange: #e39a2d; --red: #e5102c; --grey: #a3a3a3;
+    --green-ink: #1d6b44; --orange-ink: #8a5300; --red-ink: #c40e26; --grey-ink: #555;
+    --green-tint: #e7f4ed; --orange-tint: #fcf2e3; --red-tint: #fdeef0; --grey-tint: #f1f1f0;
+    --focus: #3b6fe0;
+    --tone: var(--grey); --tone-ink: var(--grey-ink); --tone-tint: var(--grey-tint);
+    --font-sans: "Alliance No.2", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --tabbar: 56px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --ink: #f2f2f2; --ink-2: #c8c8c8; --muted: #9a9a9a; --ink-4: #767676; --on-ink: #111;
+      --bg: #111; --side: #181817; --line: #2e2e2e; --line-2: #262626; --field: rgba(255, 255, 255, .32);
+      --green-ink: #5fcf95; --orange-ink: #f0b65c; --red-ink: #ff6b7e; --grey-ink: #b0b0b0;
+      --green-tint: rgba(47, 158, 102, .18); --orange-tint: rgba(227, 154, 45, .16); --red-tint: rgba(229, 16, 44, .16); --grey-tint: #232322;
+      --focus: #8aacf5;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --ink: #f2f2f2; --ink-2: #c8c8c8; --muted: #9a9a9a; --ink-4: #767676; --on-ink: #111;
+    --bg: #111; --side: #181817; --line: #2e2e2e; --line-2: #262626; --field: rgba(255, 255, 255, .32);
+    --green-ink: #5fcf95; --orange-ink: #f0b65c; --red-ink: #ff6b7e; --grey-ink: #b0b0b0;
+    --green-tint: rgba(47, 158, 102, .18); --orange-tint: rgba(227, 154, 45, .16); --red-tint: rgba(229, 16, 44, .16); --grey-tint: #232322;
+    --focus: #8aacf5;
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  /* App shell: de pagina scrolt binnen .scroller, de tabbalk staat eronder in de flow.
+     Zo heeft het menu op elke pagina exact dezelfde hoogte en plek, hoe lang de inhoud ook is. */
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); }
+  body {
+    font-family: var(--font-sans); font-size: 15px; line-height: 1.45; -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent; overflow-wrap: break-word;
+    display: flex; flex-direction: column; height: 100vh; height: 100dvh;
+  }
+  .scroller { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 16px) max(20px, env(safe-area-inset-right)) 32px max(20px, env(safe-area-inset-left)); }
+  button { font: inherit; color: inherit; touch-action: manipulation; cursor: pointer; }
+  a { color: var(--ink); text-underline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 8px; }
+  [hidden] { display: none !important; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .num { font-variant-numeric: tabular-nums; }
+  .page { display: flex; flex-direction: column; gap: 24px; }
+  .lbl { font-size: 12px; line-height: 1.3; font-weight: 500; text-transform: uppercase; letter-spacing: .08em; margin: 0; }
+  .card { border: 1px solid var(--line); border-radius: 12px; }
+  .card-pad { padding: 20px; }
+  .head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .head-row small { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .page-title { margin: 0; font-size: 22px; font-weight: 500; letter-spacing: -.01em; }
+
+  /* Knoppen */
+  .btn { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; min-width: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--field); background: var(--bg); color: var(--ink); font: 500 14px var(--font-sans); text-decoration: none; white-space: nowrap; flex: none; }
+  .btn svg { width: 16px; height: 16px; flex: none; }
+  .btn-primary { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+  .btn-primary:disabled { opacity: .4; }
+  .btn-block { width: 100%; }
+  .btn-text { border-color: transparent; padding: 0 8px; text-decoration: underline; text-underline-offset: 3px; }
+  .btn-danger { color: var(--red-ink); }
+  .btn-danger.confirm { background: var(--red); border-color: var(--red); color: #fff; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Kop van Vandaag */
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .brand img { width: 40px; height: 40px; border-radius: 10px; image-rendering: pixelated; flex: none; }
+  .brand h1 { margin: 0; font-size: 16px; line-height: 1.2; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .brand p { margin: 2px 0 0; font-size: 13px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .brand p.stale { color: var(--red-ink); font-weight: 500; }
+
+  /* Routekiezer */
+  .chips { display: flex; gap: 8px; overflow-x: auto; margin: -8px -20px 0; padding: 4px 20px; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { appearance: none; flex: none; min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--side); font: 500 14px var(--font-sans); color: var(--ink-2); white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+  .chip[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+  .chip.ghost { background: transparent; border-style: dashed; border-color: var(--field); color: var(--ink); }
+  .chip:disabled { opacity: .55; }
+
+  /* Advies */
+  .hero { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+  .badge { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border-radius: 999px; margin: 0; font-size: 13px; font-weight: 500; white-space: nowrap; background: var(--tone-tint); color: var(--tone-ink); }
+  .badge::before, .dot { content: ""; width: 8px; height: 8px; border-radius: 999px; background: var(--tone); flex: none; display: inline-block; }
+  .advice { margin: 0; font-size: 26px; line-height: 1.2; font-weight: 500; letter-spacing: -.015em; text-wrap: balance; font-variant-numeric: tabular-nums; }
+  .sub { margin: 6px 0 0; font-size: 15px; font-weight: 300; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .note { margin: 0; padding: 12px 16px; border-radius: 8px; background: var(--side); box-shadow: inset 3px 0 0 var(--tone); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .note.error { box-shadow: inset 3px 0 0 var(--red); }
+  .note b { display: block; font-weight: 500; }
+
+  /* Tegels */
+  .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0; padding: 0; }
+  .stat { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 0; }
+  .stat dt { font-size: 13px; color: var(--muted); line-height: 1.2; }
+  .stat dd { margin: 4px 0 0; font-size: 20px; line-height: 1.1; font-weight: 500; letter-spacing: -.01em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+  /* Vertrekopties */
+  .opts-card { padding: 20px 0 8px; overflow: hidden; }
+  .opts-card .head-row { padding: 0 20px; }
+  .opt, .opts-head { display: grid; grid-template-columns: 56px minmax(32px, 1fr) 56px 64px; align-items: center; gap: 12px; padding: 0 20px; }
+  .opts-head { font-size: 12px; color: var(--muted); padding-bottom: 8px; }
+  .opts-head span:nth-child(n+3), .opt .trip, .opt .arr { text-align: right; }
+  .opts { list-style: none; margin: 0; padding: 0; font-variant-numeric: tabular-nums; }
+  .opt { min-height: 44px; font-size: 15px; border-top: 1px solid var(--line-2); position: relative; }
+  .opt .t { font-weight: 500; line-height: 1.15; }
+  .opt .t small { display: block; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .08em; color: var(--tone-ink); margin-top: 2px; }
+  .opt .b { height: 8px; border-radius: 4px; background: var(--line-2); overflow: hidden; }
+  .opt .b i { display: block; height: 100%; border-radius: 4px; background: var(--ink-4); }
+  .opt .trip { font-weight: 500; }
+  .opt .arr { color: var(--muted); }
+  .opt.best { background: var(--side); min-height: 56px; }
+  .opt.best::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--tone); }
+  .opt.best .b i { background: var(--tone); }
+  .opt.best .arr { color: var(--ink); }
+  .opt.out .t, .opt.out .trip, .opt.out .arr { color: var(--ink-4); font-weight: 400; }
+  .opt.out .b i { background: var(--line); }
+  .opts-sep { padding: 12px 20px 8px; border-top: 1px solid var(--line-2); color: var(--muted); }
+
+  /* Kaart */
+  .map-card { padding: 12px 0 0; overflow: hidden; }
+  .map-card .head-row { padding: 0 16px; margin-bottom: 10px; }
+  .map { height: 240px; background: var(--side); border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); z-index: 0; }
+  .map .leaflet-control-attribution { font: 10px var(--font-sans); background: rgba(255, 255, 255, .8); }
+  :root[data-theme="dark"] .map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9); }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9); } }
+  .map-foot { padding: 12px 16px 16px; }
+
+  /* Grafiek */
+  svg.spark { width: 100%; height: 96px; display: block; color: var(--ink-4); }
+  .legend { display: flex; justify-content: space-between; margin-top: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .empty-chart { height: 96px; border-radius: 8px; background: var(--side); display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--muted); }
+
+  /* Wegvakken */
+  .segs { list-style: none; margin: 0; padding: 0; }
+  .seg { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 12px 0; border-top: 1px solid var(--line-2); }
+  .seg:first-child { border-top: 0; padding-top: 4px; }
+  .seg .name { font-size: 14px; line-height: 1.35; }
+  .seg .val { font-size: 14px; font-weight: 500; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .seg .bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--line-2); position: relative; }
+  .seg .bar i { display: block; height: 100%; border-radius: 2px; background: var(--ink-4); }
+  .seg .bar b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); opacity: .5; border-radius: 1px; }
+  .seg .seg-note { grid-column: 1 / -1; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .seg .seg-note strong { font-weight: 500; }
+
+  /* Lege staat */
+  .state { padding: 24px 20px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+  .state .ico { width: 40px; height: 40px; border-radius: 999px; background: var(--side); display: inline-flex; align-items: center; justify-content: center; }
+  .state h2 { margin: 0; font-size: 20px; font-weight: 500; }
+  .state p { margin: 0; font-weight: 300; color: var(--ink-2); }
+
+  /* Routes */
+  .rlist { display: flex; flex-direction: column; gap: 8px; list-style: none; margin: 0; padding: 0; }
+  .rcard { display: flex; align-items: center; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; text-decoration: none; color: var(--ink); background: var(--bg); width: 100%; text-align: left; font: inherit; }
+  .rcard .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .rcard .title { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+  .rcard .title span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rcard .meta { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .rcard .now { text-align: right; font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .rcard .now b { display: block; font-weight: 500; }
+  .rcard .now span { font-size: 13px; color: var(--muted); }
+  .rcard .chev { width: 16px; height: 16px; flex: none; color: var(--ink-4); }
+  .rcard.pending { border-style: dashed; }
+  .spinner { width: 16px; height: 16px; border-radius: 999px; border: 2px solid var(--line); border-top-color: var(--ink); flex: none; animation: spin 1s linear infinite; }
+
+  /* Instellingen */
+  .group h2 { margin: 0 0 8px 4px; color: var(--muted); }
+  .group .card { overflow: hidden; }
+  .srow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 0 16px; border-top: 1px solid var(--line-2); font-size: 15px; width: 100%; background: none; border-left: 0; border-right: 0; border-bottom: 0; color: var(--ink); text-align: left; text-decoration: none; }
+  .srow:first-child { border-top: 0; }
+  .srow .v { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 8px; }
+  .srow .v.ok { color: var(--green-ink); }
+  .group-hint { margin: 8px 4px 0; font-size: 13px; color: var(--muted); }
+  .seg-ctl { display: inline-flex; padding: 4px; border-radius: 999px; background: var(--side); border: 1px solid var(--line); }
+  .seg-ctl button { appearance: none; border: 0; background: none; min-height: 36px; min-width: 64px; padding: 0 12px; border-radius: 999px; font: 500 14px var(--font-sans); color: var(--muted); }
+  .seg-ctl button[aria-pressed="true"] { background: var(--bg); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+
+  /* Tabbalk */
+  .tabbar { --sab: max(6px, calc(env(safe-area-inset-bottom) - 14px)); flex: none; box-sizing: border-box; height: calc(53px + var(--sab)); background: var(--bg); border-top: 1px solid var(--line); padding: 4px max(8px, env(safe-area-inset-right)) var(--sab) max(8px, env(safe-area-inset-left)); }
+  .tabbar ul { list-style: none; margin: 0 auto; padding: 0; max-width: 560px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tabbar a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; height: 48px; text-decoration: none; font-size: 11px; font-weight: 500; letter-spacing: .02em; color: var(--muted); }
+  .tabbar a span { display: inline-flex; align-items: center; justify-content: center; width: 52px; height: 28px; border-radius: 999px; }
+  .tabbar a[aria-current="page"] { color: var(--ink); }
+  .tabbar a[aria-current="page"] span { background: var(--side); }
+  .tabbar svg { width: 24px; height: 24px; }
+
+  /* Sheets */
+  dialog { border: 0; padding: 0; margin: auto auto 0; width: 100%; max-width: 560px; max-height: 92vh; border-radius: 16px 16px 0 0; background: var(--bg); color: var(--ink); box-shadow: 0 -16px 48px rgba(0, 0, 0, .18); }
+  dialog::backdrop { background: rgba(0, 0, 0, .32); }
+  @media (min-width: 600px) { dialog { margin: auto; border-radius: 12px; } }
+  .sheet { padding: 12px 20px calc(env(safe-area-inset-bottom) + 24px); display: flex; flex-direction: column; gap: 16px; }
+  .handle { align-self: center; width: 36px; height: 4px; border-radius: 2px; background: var(--line); }
+  .sheet h2 { margin: 0; font-size: 20px; font-weight: 500; letter-spacing: -.01em; }
+  .sheet .lead { margin: -10px 0 0; color: var(--ink-2); font-weight: 300; }
+  .field { display: flex; flex-direction: column; gap: 6px; position: relative; }
+  .field > label, .field > .flbl { font-size: 14px; font-weight: 500; }
+  .field small { font-size: 13px; color: var(--muted); }
+  .input { font: 400 16px var(--font-sans); color: var(--ink); background: var(--bg); border: 1px solid var(--field); border-radius: 8px; height: 44px; padding: 0 12px; width: 100%; }
+  .input:focus { outline: 2px solid var(--focus); outline-offset: 0; }
+  .times { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
+  .times span { color: var(--muted); font-size: 14px; }
+  .field .seg-ctl { display: flex; }
+  .field .seg-ctl button { flex: 1; min-height: 40px; }
+  .suggest { list-style: none; margin: 4px 0 0; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); box-shadow: 0 8px 24px rgba(0, 0, 0, .12); position: absolute; top: 100%; left: 0; right: 0; z-index: 5; }
+  .suggest button { appearance: none; width: 100%; text-align: left; border: 0; background: none; min-height: 44px; padding: 8px 10px; border-radius: 6px; font: 400 15px var(--font-sans); color: var(--ink); }
+  .suggest button:hover, .suggest button:focus-visible { background: var(--side); }
+  .picked { color: var(--green-ink) !important; }
+  .row-btns { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+  .msg { margin: 0; font-size: 14px; color: var(--ink-2); }
+  .msg.error { color: var(--red-ink); }
+  .msg:empty { display: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .spinner { animation: none; }
+  }
+  @media (max-width: 360px) {
+    .advice { font-size: 24px; }
+    .stat dd { font-size: 18px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="scroller" id="scroller"><div class="wrap">
+<!-- ===================== Vandaag ===================== -->
+<main class="page" id="tab-vandaag" data-tab="vandaag">
+  <header class="top">
+    <div class="brand">
+      <img src="icon-192.png" alt="" width="40" height="40">
+      <div>
+        <h1 id="title">Filecheck</h1>
+        <p id="age">&nbsp;</p>
+      </div>
+    </div>
+
+  </header>
+
+  <nav class="chips" id="chips" aria-label="Routes"></nav>
+
+  <section class="card state" id="emptyState" hidden>
+    <h2 id="emptyTitle">Nog geen routes</h2>
+    <p id="emptyText">Voeg je eerste route toe.</p>
+    <button type="button" class="btn btn-primary" id="emptyAdd">+ Route toevoegen</button>
+  </section>
+
+  <section class="hero" aria-labelledby="advice" id="heroBox" data-needs-route>
+    <p class="badge" id="level">Laden</p>
+    <div aria-live="polite" aria-atomic="true">
+      <h2 class="advice" id="advice">Even kijken hoe het ervoor staat</h2>
+      <p class="sub" id="sub"></p>
+    </div>
+    <p class="note" id="alt" hidden></p>
+  </section>
+
+  <section aria-labelledby="nowTitle" id="nowSection" data-needs-route>
+    <h2 class="lbl" id="nowTitle">Als je nu vertrekt</h2>
+    <dl class="stats">
+      <div class="stat"><dt>Reistijd</dt><dd id="trip">&nbsp;</dd></div>
+      <div class="stat"><dt>Vertraging</dt><dd id="delay">&nbsp;</dd></div>
+      <div class="stat"><dt>Aankomst</dt><dd id="arrive">&nbsp;</dd></div>
+    </dl>
+  </section>
+
+  <section class="card state" id="noSegments" hidden>
+    <span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5v.5"/></svg></span>
+    <h2>Geen meetpunten op deze route</h2>
+    <p>De route loopt alleen over wegen zonder reistijdmeting. De app kan daarom geen file zien en geen voorspelling maken.</p>
+    <a class="btn" href="#routes">Route aanpassen</a>
+  </section>
+
+  <section class="card opts-card" id="optsCard" aria-labelledby="optsTitle" data-needs-route>
+    <div class="head-row"><h2 class="lbl" id="optsTitle">Vertrekken om</h2></div>
+    <div class="opts-head" aria-hidden="true"><span>Vertrek</span><span></span><span>Reistijd</span><span>Aankomst</span></div>
+    <ul class="opts" id="opts"></ul>
+  </section>
+
+  <section class="card map-card" id="mapCard" aria-labelledby="mapTitle" hidden data-needs-route>
+    <div class="head-row"><h2 class="lbl" id="mapTitle">Route</h2><small id="mapNote"></small></div>
+    <div class="map" id="map" role="img" aria-label="Kaart van de route met de drukte per wegvak"></div>
+    <div class="map-foot"><a class="btn btn-block" id="gmaps" href="#" target="_blank" rel="noopener">Open in Google Maps</a></div>
+  </section>
+
+  <section class="card card-pad" aria-labelledby="sparkTitle" id="sparkCard" data-needs-route>
+    <div class="head-row"><h2 class="lbl" id="sparkTitle">Vertraging vandaag</h2><small id="trend"></small></div>
+    <svg class="spark" id="spark" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Verloop van de vertraging"></svg>
+    <div class="empty-chart" id="sparkEmpty" hidden>Nog geen metingen vandaag</div>
+    <div class="legend" id="legend" aria-hidden="true"><span id="sparkFrom"></span><span id="sparkTo"></span></div>
+  </section>
+
+  <section class="card card-pad" id="segCard" aria-labelledby="segTitle" data-needs-route>
+    <div class="head-row"><h2 class="lbl" id="segTitle">Per wegvak</h2><small id="segCount"></small></div>
+    <ul class="segs" id="segments"></ul>
+  </section>
+</main>
+
+<!-- ===================== Routes ===================== -->
+<main class="page" id="tab-routes" data-tab="routes" hidden>
+  <header class="top" style="min-height: 44px">
+    <h1 class="page-title">Routes</h1>
+    <button type="button" class="btn btn-text" id="editRoutes" aria-pressed="false">Bewerken</button>
+  </header>
+  <ul class="rlist" id="routeList"></ul>
+  <p class="msg" id="routesMsg" role="status"></p>
+  <button type="button" class="btn btn-primary btn-block" id="addRoute">+ Route toevoegen</button>
+</main>
+
+<!-- ===================== Instellingen ===================== -->
+<main class="page" id="tab-instellingen" data-tab="instellingen" hidden>
+  <header class="top" style="min-height: 44px">
+    <h1 class="page-title">Instellingen</h1>
+  </header>
+
+  <section class="group" aria-labelledby="gTheme">
+    <h2 class="lbl" id="gTheme">Weergave</h2>
+    <div class="card">
+      <div class="srow" style="padding-top: 8px; padding-bottom: 8px">
+        <span>Thema</span>
+        <div class="seg-ctl" id="theme" role="group" aria-label="Thema">
+          <button type="button" data-theme-value="auto" aria-pressed="false">Auto</button>
+          <button type="button" data-theme-value="light" aria-pressed="false">Licht</button>
+          <button type="button" data-theme-value="dark" aria-pressed="false">Donker</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="group" aria-labelledby="gSave">
+    <h2 class="lbl" id="gSave">Opslaan</h2>
+    <div class="card">
+      <div class="srow"><span>GitHub token</span><span class="v" id="tokenState"></span></div>
+      <button type="button" class="srow" id="openToken"><span id="openTokenLabel">Token instellen</span><svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink-4)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+    </div>
+    <p class="group-hint">Nodig om routes op te slaan. Het token blijft alleen op dit toestel.</p>
+  </section>
+
+  <section class="group" aria-labelledby="gSafe">
+    <h2 class="lbl" id="gSafe">Beveiliging</h2>
+    <div class="card">
+      <div class="srow"><span>Wachtwoord</span><span class="v" id="passState"></span></div>
+      <button type="button" class="srow" id="lock"><span>Vergrendelen op dit toestel</span></button>
+    </div>
+    <p class="group-hint">Al je routes en metingen zijn versleuteld met je wachtwoord. Zonder wachtwoord ziet niemand iets, ook niet in de repo.</p>
+  </section>
+
+  <section class="group" aria-labelledby="gMeas">
+    <h2 class="lbl" id="gMeas">Metingen</h2>
+    <div class="card">
+      <div class="srow"><span>Laatste meting</span><span class="v" id="lastMeasured">Onbekend</span></div>
+      <div class="srow"><span>Elke</span><span class="v">5 minuten</span></div>
+      <div class="srow"><span>Werkdagen</span><span class="v">05:00 tot 20:00</span></div>
+    </div>
+  </section>
+
+  <section class="group" aria-labelledby="gSrc">
+    <h2 class="lbl" id="gSrc">Bronnen</h2>
+    <div class="card">
+      <a class="srow" href="https://opendata.ndw.nu" rel="noopener"><span>Reistijden</span><span class="v">NDW open data</span></a>
+      <a class="srow" href="https://www.openstreetmap.org" rel="noopener"><span>Routes</span><span class="v">OpenStreetMap</span></a>
+      <a class="srow" href="https://www.pdok.nl" rel="noopener"><span>Adressen</span><span class="v">PDOK</span></a>
+    </div>
+  </section>
+</main>
+
+</div></div>
+
+<!-- ===================== Menu ===================== -->
+<nav class="tabbar" aria-label="Menu">
+  <ul>
+    <li><a href="#vandaag" data-tab-link="vandaag"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5"/><path d="M9 2h6"/></svg></span>Vandaag</a></li>
+    <li><a href="#routes" data-tab-link="routes"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h6.5"/></svg></span>Routes</a></li>
+    <li><a href="#instellingen" data-tab-link="instellingen"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10"/><path d="M18 6h2"/><circle cx="16" cy="6" r="2"/><path d="M4 12h4"/><path d="M12 12h8"/><circle cx="10" cy="12" r="2"/><path d="M4 18h12"/><circle cx="18" cy="18" r="2"/></svg></span>Instellingen</a></li>
+  </ul>
+</nav>
+
+<!-- ===================== Sheets ===================== -->
+<dialog id="routeDlg" aria-labelledby="routeDlgTitle">
+  <form class="sheet" id="routeForm" method="dialog" novalidate>
+    <span class="handle" aria-hidden="true"></span>
+    <h2 id="routeDlgTitle">Route toevoegen</h2>
+    <p class="lead" id="routeLead">De app zoekt zelf de snelste route en de meetpunten van NDW die erop liggen.</p>
+    <div class="field">
+      <label for="rTitle">Titel</label>
+      <input class="input" id="rTitle" required maxlength="40" placeholder="Bijvoorbeeld Naar huis" autocomplete="off">
+    </div>
+    <div id="addrFields" style="display: flex; flex-direction: column; gap: 16px">
+    <div class="field">
+      <label for="rFrom">Van</label>
+      <input class="input" id="rFrom" placeholder="Adres, straat of plaats" autocomplete="off" aria-autocomplete="list" aria-controls="rFromList">
+      <ul class="suggest" id="rFromList" hidden></ul>
+      <small class="picked" id="rFromPicked"></small>
+    </div>
+    <div class="field">
+      <label for="rTo">Naar</label>
+      <input class="input" id="rTo" placeholder="Adres, straat of plaats" autocomplete="off" aria-autocomplete="list" aria-controls="rToList">
+      <ul class="suggest" id="rToList" hidden></ul>
+      <small class="picked" id="rToPicked"></small>
+    </div>
+    </div>
+    <div class="field">
+      <span class="flbl" id="rModeLbl">Wat staat vast?</span>
+      <div class="seg-ctl" id="rMode" role="group" aria-labelledby="rModeLbl">
+        <button type="button" data-mode="arrive" aria-pressed="true">Aankomen tussen</button>
+        <button type="button" data-mode="depart" aria-pressed="false">Vertrekken tussen</button>
+      </div>
+      <div class="times">
+        <input class="input num" type="time" id="rStart" value="08:00" aria-label="Vanaf">
+        <span>tot</span>
+        <input class="input num" type="time" id="rEnd" value="08:15" aria-label="Uiterlijk">
+      </div>
+    </div>
+    <p class="msg" id="routeMsg" role="status"></p>
+    <div class="row-btns">
+      <button type="button" class="btn btn-text btn-danger" id="routeDelete" hidden style="margin-right: auto">Verwijderen</button>
+      <button type="button" class="btn" id="routeCancel">Annuleren</button>
+      <button type="submit" class="btn btn-primary" id="routeSave">Opslaan</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="unlockDlg" aria-labelledby="unlockTitle">
+  <form class="sheet" id="unlockForm" method="dialog" novalidate>
+    <span class="handle" aria-hidden="true"></span>
+    <h2 id="unlockTitle">Wachtwoord</h2>
+    <p class="lead">Je routes en metingen zijn versleuteld. Vul het wachtwoord in dat ook als secret FILECHECK_KEY op GitHub staat.</p>
+    <div class="field">
+      <label for="pass">Wachtwoord</label>
+      <input class="input" id="pass" type="password" autocomplete="current-password">
+      <small>Het blijft alleen op dit toestel.</small>
+    </div>
+    <p class="msg" id="unlockMsg" role="status"></p>
+    <div class="row-btns"><button type="submit" class="btn btn-primary" id="unlockSave">Ontgrendelen</button></div>
+  </form>
+</dialog>
+
+<dialog id="tokenDlg" aria-labelledby="tokenTitle">
+  <form class="sheet" id="tokenForm" method="dialog" novalidate>
+    <span class="handle" aria-hidden="true"></span>
+    <h2 id="tokenTitle">GitHub token</h2>
+    <p class="lead">Maak op GitHub een fine-grained token met alleen toegang tot de repo filecheck, met de rechten Contents en Actions op Read and write.</p>
+    <a href="https://github.com/settings/personal-access-tokens/new" rel="noopener" target="_blank">Token aanmaken op GitHub</a>
+    <div class="field">
+      <label for="token">Token</label>
+      <input class="input" id="token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_...">
+      <small>Het token blijft alleen op dit toestel.</small>
+    </div>
+    <p class="msg" id="tokenMsg" role="status"></p>
+    <div class="row-btns">
+      <button type="button" class="btn btn-text btn-danger" id="tokenRemove">Verwijderen</button>
+      <button type="button" class="btn" id="tokenCancel">Annuleren</button>
+      <button type="submit" class="btn btn-primary" id="tokenSave">Bewaren</button>
+    </div>
+  </form>
+</dialog>
+<script>
+const $ = (id) => document.getElementById(id);
+const TONES = { green: 'var(--green)', orange: 'var(--orange)', red: 'var(--red)', grey: 'var(--grey)' };
+const STALE_MIN = 20;       // oudere meting telt niet meer als live
+const LIVE_HORIZON = 45;    // na zoveel minuten weegt de live meting niet meer mee
+const PASS_OFFSET = 3;      // minuten van begin meettraject tot het stoplicht
+const MIN_SAMPLES = 3;      // minimaal aantal metingen per tijdslot in het patroon
+// Voor testen: ?now=2026-12-17T08:41:00%2B01:00 zet de klok op een vast moment
+const NOW_PARAM = new URLSearchParams(location.search).get('now');
+const nowDate = () => (NOW_PARAM ? new Date(NOW_PARAM) : new Date());
+
+const fmtTime = (d) => d.toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Amsterdam' });
+const fmtMin = (sec) => (sec > 0 && sec < 60 ? '< 1 min' : `${Math.round(sec / 60)} min`);
+const addMin = (d, m) => new Date(d.getTime() + m * 60000);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+const localFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Amsterdam', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const WEEKDAYS = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
+function local(d) {
+  const p = Object.fromEntries(localFmt.formatToParts(d).map((x) => [x.type, x.value]));
+  return { weekday: WEEKDAYS[p.weekday], minute: Number(p.hour) * 60 + Number(p.minute) + d.getSeconds() / 60 };
+}
+// "08:15" van vandaag in Nederlandse tijd
+function todayAt(hhmm, now) {
+  const [h, m] = hhmm.split(':').map(Number);
+  return addMin(now, h * 60 + m - local(now).minute);
+}
+
+// ---------- patroon ----------
+
+// Gebruikelijke vertraging (seconden) op een moment, uit het patroon van die weekdag
+// of anders van alle werkdagen. Geeft null als er te weinig historie is.
+function typicalDelay(profile, when, field = 'median') {
+  if (!profile || !profile.profile) return null;
+  const { weekday, minute } = local(when);
+  const size = profile.slotMinutes || 10;
+  const valueAt = (key, slot) => {
+    const v = profile.profile[key] && profile.profile[key][slot];
+    return v && v.n >= MIN_SAMPLES ? v[field] : null;
+  };
+  for (const key of [String(weekday), 'all']) {
+    // lineair tussen het midden van twee tijdslots
+    const pos = (minute - size / 2) / size;
+    const s0 = Math.floor(pos) * size, s1 = s0 + size, f = pos - Math.floor(pos);
+    const a = valueAt(key, s0), b = valueAt(key, s1);
+    if (a != null && b != null) return a + (b - a) * f;
+    if (a != null || b != null) return a ?? b;
+  }
+  return null;
+}
+
+// Verwachte vertraging (seconden) als je op "pass" bij het knelpunt bent.
+// Dichtbij telt de live meting, verder vooruit het patroon.
+function predictDelay(s, profile, pass, now, live) {
+  const typical = typicalDelay(profile, pass);
+  if (!live) return { delay: typical ?? 0, source: typical == null ? 'none' : 'pattern' };
+  const lead = (pass - new Date(s.measuredAt)) / 60000;
+  const w = clamp(1 - lead / LIVE_HORIZON, 0, 1);
+  const liveDelay = s.totals.delaySec;
+  if (typical == null) return { delay: liveDelay * w, source: 'live' };
+  const typicalNow = typicalDelay(profile, new Date(s.measuredAt)) ?? typical;
+  // afwijking van vandaag ten opzichte van normaal, die langzaam uitdooft
+  return { delay: Math.max(0, typical + (liveDelay - typicalNow) * w), source: 'both' };
+}
+
+// Het tijdvenster van een route: aankomen tussen (arrive) of vertrekken tussen (depart).
+function windowOf(r, now) {
+  const mode = r.mode || 'arrive';
+  return { mode, from: todayAt(r.from || r.arriveFrom, now), to: todayAt(r.to || r.arriveBy, now), fromTxt: r.from || r.arriveFrom, toTxt: r.to || r.arriveBy };
+}
+
+function options(s, profile, now, live) {
+  const r = s.route;
+  const win = windowOf(r, now);
+  const base = r.otherMinutes + s.totals.normalSec / 60;
+  const first = new Date(Math.ceil(now.getTime() / 300000) * 300000);
+  const list = [{ d: now, isNow: true }];
+  for (let i = 0; i <= 15; i++) list.push({ d: addMin(first, i * 5) });
+  return list
+    .filter((o, i) => i === 0 || o.d - now >= 60000)
+    .map((o) => {
+      const pass = addMin(o.d, (r.minutesToMeasured ?? 10) + PASS_OFFSET);
+      const p = predictDelay(s, profile, pass, now, live);
+      const trip = base + p.delay / 60;
+      const arrive = addMin(o.d, trip);
+      const late = win.mode === 'arrive' ? arrive > addMin(win.to, 0.5) : o.d > addMin(win.to, 0.5);
+      const early = win.mode === 'depart' && o.d < addMin(win.from, -0.5);
+      return { ...o, trip, delay: p.delay, source: p.source, arrive, late, early };
+    });
+}
+
+function pickBest(opts, s, now) {
+  const win = windowOf(s.route, now);
+  const onTime = opts.filter((o) => !o.late && !o.early);
+  if (!onTime.length) {
+    // vertrekvenster ligt nog verder dan het uur dat we vooruit rekenen
+    if (win.mode === 'depart' && now < win.from) return { best: opts[0], late: false, before: true };
+    return { best: opts[0], late: true };
+  }
+  // kortste reistijd; bij aankomen ook niet veel te vroeg binnen. Alleen wachten als het minstens een halve minuut scheelt.
+  const score = (o) => o.trip + (win.mode === 'arrive' && o.arrive < addMin(win.from, -10) ? (addMin(win.from, -10) - o.arrive) / 60000 * 0.3 : 0);
+  const best = onTime.reduce((a, b) => (score(b) < score(a) - 0.5 ? b : a));
+  return { best, late: false };
+}
+
+// ---------- live ----------
+
+function levelFor(delaySec) {
+  if (delaySec < 90) return { key: 'green', label: 'Rustig' };
+  if (delaySec < 240) return { key: 'orange', label: 'Wat drukte' };
+  return { key: 'red', label: 'File' };
+}
+
+function trendFor(history, now) {
+  const pts = (history || []).filter((p) => now - new Date(p.t) < 60 * 60000);
+  if (pts.length < 3) return { dir: 0, text: '' };
+  const last = pts.at(-1);
+  const ref = pts.filter((p) => new Date(last.t) - new Date(p.t) >= 9 * 60000).at(-1) || pts[0];
+  const diff = last.delay - ref.delay;
+  if (diff > 30) return { dir: 1, text: 'loopt op' };
+  if (diff < -30) return { dir: -1, text: 'neemt af' };
+  return { dir: 0, text: 'stabiel' };
+}
+
+// ---------- advies ----------
+
+function advise(s, profile, now) {
+  const r = s.route;
+  const win = windowOf(r, now);
+  const noSegments = !s.totals.segments;
+  const age = (now - new Date(s.measuredAt)) / 60000;
+  const live = !noSegments && age < STALE_MIN && age > -5;
+  const lvl = noSegments ? { key: 'grey', label: 'Geen meetpunten' } : live ? levelFor(s.totals.delaySec) : { key: 'grey', label: 'Geen live data' };
+  const trend = live ? trendFor(s.history, now) : { dir: 0, text: '' };
+  const opts = options(s, profile, now, live);
+  const { best, late, before } = pickBest(opts, s, now);
+  const nowOpt = opts[0];
+  const hasPattern = opts.some((o) => o.source === 'pattern' || o.source === 'both');
+  const there = (t) => (win.mode === 'arrive' ? `je bent rond ${fmtTime(t)} binnen` : `je komt rond ${fmtTime(t)} aan`);
+  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+
+  let advice, sub;
+  const minsToBest = (best.d - now) / 60000;
+  if (before) {
+    advice = `Vertrek tussen ${win.fromTxt} en ${win.toTxt}`;
+    sub = `Normaal ben je ${Math.round(nowOpt.trip - nowOpt.delay / 60)} min onderweg. Kijk vlak voor vertrek nog even, dan is er een voorspelling.`;
+  } else if (late) {
+    advice = `Vertrek nu, ${there(nowOpt.arrive)}`;
+    sub = win.mode === 'arrive' ? `Voor ${win.toTxt} binnen zijn lukt niet meer.` : `Je wilde tussen ${win.fromTxt} en ${win.toTxt} vertrekken.`;
+  } else if (minsToBest < 4) {
+    advice = lvl.key === 'green' ? 'Rij nu, de weg is vrij' : 'Vertrek nu';
+    sub = `Verwachte reistijd ${Math.round(best.trip)} min, ${there(best.arrive)}.`;
+  } else {
+    advice = `Vertrek om ${fmtTime(best.d)}`;
+    const gain = nowOpt.trip - best.trip;
+    sub = `${cap(there(best.arrive))}, na ongeveer ${Math.round(best.trip)} min onderweg.`
+      + (gain >= 2 && !nowOpt.early ? ` Dat scheelt ${Math.round(gain)} min ten opzichte van nu vertrekken.` : '');
+  }
+  if (noSegments) sub += ' Op deze route liggen geen meetpunten van NDW, dit is de normale reistijd volgens de routeplanner.';
+  else if (!live && !hasPattern) sub += ' Voor dit tijdstip is er geen live meting en geen patroon, dit is de normale reistijd.';
+
+  // later vertrekken als dat veel scheelt (alleen bij een vaste aankomsttijd)
+  let alt = '';
+  const later = win.mode === 'arrive' && opts.filter((o) => o.late && o.d > best.d).sort((a, b) => a.trip - b.trip)[0];
+  if (later && best.trip - later.trip >= 5) {
+    alt = `Liever later? Om ${fmtTime(later.d)} weg kost je naar verwachting ${Math.round(later.trip)} min, dan ben je rond ${fmtTime(later.arrive)} binnen.`;
+  }
+  if (r.alternative && best.trip > r.alternative.minutes + 3) {
+    alt = `Via de ${r.alternative.name} ben je normaal ${r.alternative.minutes} min onderweg, via deze route naar verwachting ${Math.round(best.trip)}. De ${r.alternative.name} is vandaag waarschijnlijk sneller (die meet deze app niet).`;
+  }
+
+  return { lvl, trend, advice, sub, alt, opts, best, nowOpt, live, age, hasPattern, before, noSegments };
+}
+
+// ---------- tekenen ----------
+
+const TONE_INK = { green: 'var(--green-ink)', orange: 'var(--orange-ink)', red: 'var(--red-ink)', grey: 'var(--grey-ink)' };
+
+// Alleen de DOM aanraken als er echt iets verandert: geen onnodige reflows,
+// en aria-live leest het advies niet elke 15 seconden opnieuw voor.
+function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
+const htmlCache = new WeakMap();
+function setHTML(el, html) { if (htmlCache.get(el) !== html) { el.innerHTML = html; htmlCache.set(el, html); } }
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ---------- opslag in de browser ----------
+
+const GH = { owner: 'tommorskieft-stimmt', repo: 'filecheck', branch: 'data' };
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const TONE_TINT = { green: 'var(--green-tint)', orange: 'var(--orange-tint)', red: 'var(--red-tint)', grey: 'var(--grey-tint)' };
+function setTone(el, key) {
+  el.style.setProperty('--tone', TONES[key]);
+  el.style.setProperty('--tone-ink', TONE_INK[key]);
+  el.style.setProperty('--tone-tint', TONE_TINT[key]);
+}
+const hasToken = () => !!store.get('filecheck-token', '');
+const chevron = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+const winText = (r) => `${r.mode === 'depart' ? 'Vertrekken' : 'Aankomen'} ${r.from} tot ${r.to}`;
+// ---------- GitHub: routes.json op de branch data ----------
+
+const b64encode = (text) => { const bytes = new TextEncoder().encode(text); let bin = ''; bytes.forEach((b) => (bin += String.fromCharCode(b))); return btoa(bin); };
+const b64decode = (b64) => new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\s/g, '')), (c) => c.charCodeAt(0)));
+
+async function gh(path, opts = {}) {
+  const token = store.get('filecheck-token', '');
+  if (!token) throw Object.assign(new Error('Stel eerst je GitHub token in bij Instellingen.'), { code: 'token' });
+  const res = await fetch(`https://api.github.com/repos/${GH.owner}/${GH.repo}${path}`, {
+    ...opts,
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(opts.headers || {}) },
+  });
+  if (res.status === 401) throw Object.assign(new Error('GitHub kent dit token niet: het is verlopen of niet helemaal geplakt. Vervang het bij Instellingen.'), { code: 'invalid' });
+  if (res.status === 403) throw Object.assign(new Error('Het token mag dit niet. Zet bij het token op GitHub de rechten Contents en Actions op Read and write.'), { code: 'rights' });
+  if (res.status === 404 && !path.includes('/contents/')) throw Object.assign(new Error('Het token heeft geen toegang tot de repo filecheck. Kies bij Repository access de repo filecheck.'), { code: 'rights' });
+  return res;
+}
+
+async function readRoutesFile() {
+  const res = await gh(`/contents/routes.json?ref=${GH.branch}&t=${Date.now()}`);
+  if (res.status === 404) return { data: { routes: [] }, sha: undefined };
+  if (!res.ok) throw new Error(`GitHub gaf fout ${res.status} bij het lezen van de routes.`);
+  const j = await res.json();
+  const raw = JSON.parse(b64decode(j.content));
+  const data = isEnvelope(raw) ? JSON.parse(await decryptEnv(raw, await ensureKey())) : { routes: [] };
+  return { data, sha: j.sha };
+}
+
+// Lees, pas aan en schrijf terug; bij een botsing met de workflow nog een keer proberen.
+async function updateRoutesFile(change, message) {
+  for (let i = 0; i < 3; i++) {
+    const { data, sha } = await readRoutesFile();
+    change(data);
+    const res = await gh('/contents/routes.json', {
+      method: 'PUT',
+      body: JSON.stringify({ message: message.replace(/:.*$/, ''), content: b64encode(JSON.stringify(await encryptText(JSON.stringify(data), await ensureKey())) + '\n'), branch: GH.branch, sha }),
+    });
+    if (res.ok) return;
+    if (res.status !== 409 && res.status !== 422) throw new Error(`GitHub gaf fout ${res.status} bij het opslaan.`);
+  }
+  throw new Error('Opslaan lukte niet, probeer het zo nog eens.');
+}
+
+async function runWorkflow() {
+  const res = await gh('/actions/workflows/update.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main' }) });
+  if (!res.ok) throw new Error('De route is opgeslagen, maar de workflow kon niet starten. Hij verschijnt bij de volgende meting.');
+}
+
+// ---------- adres zoeken (PDOK) en route berekenen (OpenStreetMap) ----------
+
+const picked = { from: null, to: null };
+function setupSuggest(key, inputId, listId, pickedId) {
+  const input = $(inputId), list = $(listId);
+  let timer, seq = 0, results = [];
+  const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); };
+  input.addEventListener('input', () => {
+    picked[key] = null; setText($(pickedId), '');
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 3) return close();
+    timer = setTimeout(async () => {
+      const my = ++seq;
+      try {
+        const url = 'https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?rows=5&fl=weergavenaam,centroide_ll,type'
+          + '&fq=type:(adres OR weg OR woonplaats OR postcode)&q=' + encodeURIComponent(q);
+        const j = await fetch(url).then((r) => r.json());
+        if (my !== seq) return;
+        results = (j.response && j.response.docs) || [];
+        list.innerHTML = results.map((d, i) => `<li><button type="button" data-i="${i}">${esc(d.weergavenaam)}</button></li>`).join('')
+          || '<li><button type="button" disabled>Niets gevonden</button></li>';
+        list.hidden = false; input.setAttribute('aria-expanded', 'true');
+      } catch { close(); }
+    }, 250);
+  });
+  list.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-i]');
+    if (!b) return;
+    const d = results[Number(b.dataset.i)];
+    const m = d.centroide_ll.match(/POINT\(([\d.]+) ([\d.]+)\)/);
+    picked[key] = { name: d.weergavenaam, lon: Number(m[1]), lat: Number(m[2]) };
+    input.value = d.weergavenaam;
+    setText($(pickedId), 'Gevonden');
+    close();
+  });
+  input.addEventListener('blur', () => setTimeout(close, 200));
+}
+setupSuggest('from', 'rFrom', 'rFromList', 'rFromPicked');
+setupSuggest('to', 'rTo', 'rToList', 'rToPicked');
+
+let mode = 'arrive';
+$('rMode').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-mode]');
+  if (!b) return;
+  mode = b.dataset.mode;
+  $('rMode').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  if (mode === 'depart' && $('rStart').value === '08:00') { $('rStart').value = '16:30'; $('rEnd').value = '17:30'; }
+});
+
+const toRad = (x) => (x * Math.PI) / 180;
+const dist = (a, b) => { const dLat = toRad(b[0] - a[0]), dLon = toRad(b[1] - a[1]); const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.sin(dLon / 2) ** 2; return 2 * 6371000 * Math.asin(Math.sqrt(h)); };
+
+// De eerste en laatste 500 meter slaan we niet op: zo staat je adres niet in de publieke repo.
+function trimRoute(coords, trimM) {
+  const cum = [0];
+  for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + dist(coords[i - 1], coords[i]));
+  const total = cum.at(-1);
+  const a = trimM, b = total - trimM;
+  const at = (d) => { let i = cum.findIndex((c) => c >= d); if (i <= 0) return coords[Math.max(0, i)]; const f = (d - cum[i - 1]) / (cum[i] - cum[i - 1] || 1); return [coords[i - 1][0] + (coords[i][0] - coords[i - 1][0]) * f, coords[i - 1][1] + (coords[i][1] - coords[i - 1][1]) * f]; };
+  const out = [at(a)];
+  for (let i = 0; i < coords.length; i++) if (cum[i] > a && cum[i] < b) out.push(coords[i]);
+  out.push(at(b));
+  return out.map(([la, lo]) => [Math.round(la * 1e5) / 1e5, Math.round(lo * 1e5) / 1e5]);
+}
+
+function setMsg(id, text, error = false) { setText($(id), text); $(id).classList.toggle('error', error); }
+
+// ---------- staat ----------
+
+let routes = [];
+let routeId = store.get('filecheck-route', null);
+let pending = store.get('filecheck-pending', []);
+let removed = store.get('filecheck-removed', []);   // net verwijderd, maar de site weet het nog niet
+const cache = {};                                    // id -> { s: status, p: profile }
+let editing = false;
+let tab = 'vandaag';
+
+// ---------- menu ----------
+
+const TABS = ['vandaag', 'routes', 'instellingen'];
+function showTab() {
+  const t = (location.hash || '#vandaag').slice(1);
+  tab = TABS.includes(t) ? t : 'vandaag';
+  document.querySelectorAll('[data-tab]').forEach((m) => { m.hidden = m.dataset.tab !== tab; });
+  document.querySelectorAll('[data-tab-link]').forEach((a) => {
+    if (a.dataset.tabLink === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  if (tab === 'routes') drawRouteList(), loadAllRoutes();
+  if (tab === 'instellingen') drawSettings();
+  $('scroller').scrollTop = 0;
+  if (tab === 'vandaag' && mapObj) requestAnimationFrame(() => { mapObj.invalidateSize(); mapKey = ''; renderToday(); });
+}
+window.addEventListener('hashchange', showTab);
+
+// ---------- versleuteling (zelfde als scripts/crypto.mjs) ----------
+
+const SALT = 'filecheck:tommorskieft-stimmt/filecheck:v1';
+const ITERATIONS = 310000;
+const te = new TextEncoder(), td = new TextDecoder();
+const toB64 = (buf) => { let s = ''; new Uint8Array(buf).forEach((b) => (s += String.fromCharCode(b))); return btoa(s); };
+const fromB64 = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+let cryptoKey = null;
+async function deriveKey(pass) {
+  const base = await crypto.subtle.importKey('raw', te.encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: te.encode(SALT), iterations: ITERATIONS, hash: 'SHA-256' },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+const isEnvelope = (x) => !!x && x.filecheck === 1 && typeof x.iv === 'string';
+async function decryptEnv(env, key = cryptoKey) {
+  const out = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(env.iv) }, key, fromB64(env.data));
+  return td.decode(out);
+}
+async function encryptText(text, key = cryptoKey) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, te.encode(text));
+  return { filecheck: 1, iv: toB64(iv), data: toB64(data) };
+}
+class LockedError extends Error {}
+async function ensureKey() {
+  if (cryptoKey) return cryptoKey;
+  const pass = store.get('filecheck-pass', '');
+  if (!pass) throw new LockedError('locked');
+  cryptoKey = await deriveKey(pass);
+  return cryptoKey;
+}
+// Een bestand van de site ophalen en zo nodig ontsleutelen.
+async function fetchData(path) {
+  const res = await fetch(path + bust(), { cache: 'no-store' });
+  if (!res.ok) throw Object.assign(new Error(res.status), { status: res.status });
+  const j = await res.json();
+  if (!isEnvelope(j)) return j;
+  try { return JSON.parse(await decryptEnv(j, await ensureKey())); }
+  catch (e) { if (e instanceof LockedError) throw e; cryptoKey = null; throw new LockedError('wrong'); }
+}
+
+// ---------- gegevens laden ----------
+
+function bust() { return '?t=' + Date.now(); }
+let setupNeeded = false;
+async function loadIndex() {
+  let list = await fetchData('routes.json').catch((e) => { if (e instanceof LockedError) throw e; return { routes: [] }; });
+  setupNeeded = list.filecheck === 'setup';
+  if (setupNeeded) list = { routes: [] };
+  removed = removed.filter((x) => Date.now() - x.at < 15 * 60000);
+  store.set('filecheck-removed', removed);
+  routes = (list.routes || []).filter((r) => !removed.some((x) => x.id === r.id));
+  const ready = new Set(routes.map((r) => r.id));
+  pending = pending.filter((p) => !ready.has(p.id) && Date.now() - p.at < 15 * 60000);
+  store.set('filecheck-pending', pending);
+  if (!routes.some((r) => r.id === routeId)) routeId = routes[0] && routes[0].id;
+}
+async function loadRoute(id) {
+  const r = routes.find((x) => x.id === id);
+  const base = `r/${encodeURIComponent(r && r.dir ? r.dir : id)}/`;
+  const [s, p] = await Promise.all([fetchData(base + 'status.json'), fetchData(base + 'profile.json').catch(() => null)]);
+  cache[id] = { s, p };
+  return cache[id];
+}
+async function loadAllRoutes() {
+  await Promise.all(routes.map((r) => loadRoute(r.id).catch(() => null)));
+  if (tab === 'routes') drawRouteList();
+}
+
+// GitHub start geplande runs niet altijd op tijd. Is de meting oud en staat er een token op dit
+// toestel, dan vraagt de app zelf een nieuwe meting aan (hooguit eens per 4 minuten).
+const STALE_FETCH_MIN = 8;
+let fetching = false;
+async function requestFresh(force = false) {
+  const c = cache[routeId];
+  if (!c || !hasToken() || fetching) return;
+  const age = (Date.now() - new Date(c.s.measuredAt)) / 60000;
+  const lastAsk = store.get('filecheck-dispatch', 0);
+  if (!force && age < STALE_FETCH_MIN) return;
+  if (age < 3 || Date.now() - lastAsk < 4 * 60000) return;
+  const before = c.s.measuredAt;
+  fetching = true;
+  store.set('filecheck-dispatch', Date.now());
+  setText($('age'), 'Nieuwe meting wordt opgehaald...');
+  try {
+    await runWorkflow();
+    // de workflow doet er ongeveer een minuut over; daarna even blijven kijken
+    for (let i = 0; i < 9; i++) {
+      await new Promise((r) => setTimeout(r, 20000));
+      await loadRoute(routeId).catch(() => null);
+      if (cache[routeId] && cache[routeId].s.measuredAt !== before) break;
+    }
+  } catch {}
+  fetching = false;
+  renderToday();
+}
+
+// ---------- ontgrendelen ----------
+
+function openUnlock(reason = '') {
+  setMsg('unlockMsg', reason === 'wrong' ? 'Dit wachtwoord past niet bij de gegevens. Probeer het opnieuw.' : '', reason === 'wrong');
+  $('pass').value = '';
+  if (!$('unlockDlg').open) $('unlockDlg').showModal();
+  setTimeout(() => $('pass').focus(), 50);
+}
+$('unlockDlg').addEventListener('cancel', (e) => e.preventDefault());
+$('unlockForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const v = $('pass').value;
+  if (!v) return setMsg('unlockMsg', 'Vul je wachtwoord in.', true);
+  setMsg('unlockMsg', 'Controleren...');
+  $('unlockSave').disabled = true;
+  try {
+    const key = await deriveKey(v);
+    const res = await fetch('check.json' + bust(), { cache: 'no-store' });
+    if (res.ok) {
+      const env = await res.json();
+      if (await decryptEnv(env, key) !== 'filecheck') throw new Error('x');
+    }
+    store.set('filecheck-pass', v);
+    cryptoKey = key;
+    $('unlockDlg').close();
+    load();
+  } catch {
+    setMsg('unlockMsg', 'Dit wachtwoord past niet bij de gegevens. Probeer het opnieuw.', true);
+  } finally {
+    $('unlockSave').disabled = false;
+  }
+});
+
+let loading = false;
+async function load(force = false) {
+  if (loading) return;
+  loading = true;
+  try {
+    await loadIndex();
+    drawChips();
+    showEmpty(!routeId);
+    if (!routeId) return;
+    await loadRoute(routeId);
+    renderToday();
+    requestFresh(force);
+    if (tab === 'routes') loadAllRoutes();
+    if (tab === 'instellingen') drawSettings();
+  } catch (e) {
+    if (e instanceof LockedError) openUnlock(e.message);
+    else showError();
+  } finally {
+    loading = false;
+  }
+}
+
+// ---------- Vandaag ----------
+
+function drawChips() {
+  const chips = routes.map((r) => `<button type="button" class="chip" data-route="${esc(r.id)}" aria-pressed="${r.id === routeId}">${esc(r.title)}</button>`)
+    .concat(pending.map((p) => `<button type="button" class="chip" disabled>${esc(p.title)}, even geduld</button>`))
+    .concat(['<button type="button" class="chip ghost" data-add>+ Route</button>']);
+  setHTML($('chips'), chips.join(''));
+}
+$('chips').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.hasAttribute('data-add')) return openRouteDialog();
+  if (b.dataset.route) selectRoute(b.dataset.route);
+});
+function selectRoute(id) {
+  routeId = id;
+  store.set('filecheck-route', routeId);
+  drawChips();
+  if (cache[id]) renderToday();
+  load();
+}
+
+// Korte zin onder het advies; de berekening zelf komt uit advise().
+function shortSub(a, s, now) {
+  const win = windowOf(s.route, now);
+  const normalMin = Math.round(a.nowOpt.trip - a.nowOpt.delay / 60);
+  if (a.noSegments || a.before) return `Normaal ${normalMin} min onderweg.`;
+  if (pickBest(a.opts, s, now).late) {
+    return win.mode === 'arrive' ? `Voor ${win.toTxt} binnen lukt niet meer.` : `Je wilde tussen ${win.fromTxt} en ${win.toTxt} vertrekken.`;
+  }
+  const gain = Math.round(a.nowOpt.trip - a.best.trip);
+  if (win.mode === 'arrive') {
+    return `Binnen rond ${fmtTime(a.best.arrive)}` + (a.best !== a.opts[0] && gain >= 2 ? `, ${gain} min sneller dan nu.` : '.');
+  }
+  return `Aankomst rond ${fmtTime(a.best.arrive)}, ${Math.round(a.best.trip)} min onderweg.`;
+}
+const shortAdvice = (a) => (a.advice.startsWith('Vertrek nu,') ? 'Vertrek nu' : a.advice);
+
+function drawOptions(a, s, now) {
+  const win = windowOf(s.route, now);
+  const inside = a.opts.filter((o) => !o.late && !o.early);
+  let list = (win.mode === 'arrive' ? inside.slice(-7) : inside.slice(0, 7));
+  if (!list.includes(a.opts[0])) list = [a.opts[0]].concat(list.slice(0, 6));
+  const outside = a.opts.find((o) => o.late);
+  if (outside && !list.includes(outside)) list.push(outside);
+  const max = Math.max(...list.map((o) => o.trip));
+  let sepShown = false;
+  setHTML($('opts'), list.map((o) => {
+    const isBest = o === a.best && !a.before;
+    const out = o.late || o.early;
+    let sep = '';
+    if (o.late && !sepShown) { sepShown = true; sep = `<li class="lbl opts-sep">${win.mode === 'arrive' ? 'Te laat' : `Na ${esc(win.toTxt)}`}</li>`; }
+    const label = o.isNow ? 'Nu' : fmtTime(o.d);
+    const sr = `Vertrek ${o.isNow ? 'nu' : 'om ' + fmtTime(o.d)}, ${Math.round(o.trip)} minuten, aankomst ${fmtTime(o.arrive)}${isBest ? ', advies' : ''}${out ? ', buiten je tijden' : ''}`;
+    return `${sep}<li class="opt${isBest ? ' best' : ''}${out ? ' out' : ''}">
+      <span class="sr">${sr}</span>
+      <span class="t" aria-hidden="true">${label}${isBest ? '<small>Advies</small>' : ''}</span>
+      <span class="b" aria-hidden="true"><i style="width:${((o.trip / max) * 100).toFixed(0)}%"></i></span>
+      <span class="trip" aria-hidden="true">${Math.round(o.trip)} min</span>
+      <span class="arr" aria-hidden="true">${fmtTime(o.arrive)}</span>
+    </li>`;
+  }).join(''));
+}
+
+function drawSpark(s, profile, now, trend) {
+  const svg = $('spark');
+  const pts = (s.history || []).filter((p) => now - new Date(p.t) < 4 * 3600000 && new Date(p.t) <= addMin(now, 5));
+  const empty = pts.length < 2;
+  svg.hidden = empty; $('legend').hidden = empty; $('sparkEmpty').hidden = !empty;
+  setText($('trend'), trend.text ? trend.text.charAt(0).toUpperCase() + trend.text.slice(1) : '');
+  if (empty) return;
+  const t0 = new Date(pts[0].t);
+  const t1 = new Date(Math.max(new Date(pts.at(-1).t), addMin(t0, 30)));
+  const span = t1 - t0;
+  const typ = [];
+  for (let t = t0; t <= t1; t = addMin(t, 5)) { const v = typicalDelay(profile, t); if (v != null) typ.push([t, v]); }
+  const maxD = Math.max(300, ...pts.map((p) => p.delay), ...typ.map((x) => x[1]));
+  const X = (t) => ((t - t0) / span) * 296 + 2;
+  const Y = (d) => 86 - (d / maxD) * 80;
+  const path = (arr) => arr.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
+  const xy = pts.map((p) => [X(new Date(p.t)), Y(p.delay)]);
+  const line = path(xy);
+  const area = `${line} L${xy.at(-1)[0].toFixed(1)} 88 L${xy[0][0].toFixed(1)} 88 Z`;
+  const typLine = typ.length > 1 ? `<path d="${path(typ.map(([t, v]) => [X(t), Y(v)]))}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>` : '';
+  setHTML(svg, `<path d="${area}" fill="var(--tone)" opacity=".14"/>${typLine}
+    <path d="${line}" fill="none" stroke="var(--tone)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`);
+  svg.setAttribute('aria-label', `Vertraging van ${fmtTime(t0)} tot ${fmtTime(t1)}, laatste meting ${fmtMin(pts.at(-1).delay)}${typ.length > 1 ? '. De stippellijn is een gewone dag.' : ''}`);
+  setText($('sparkFrom'), fmtTime(t0));
+  setText($('sparkTo'), fmtTime(t1));
+}
+
+function drawSegments(s, a) {
+  setText($('segCount'), `${s.totals.segments} wegvakken`);
+  const max = Math.max(...s.segments.filter((x) => x.ok).map((x) => x.normalSpeed), 80);
+  const words = { orange: 'Langzaam', red: 'Erg langzaam' };
+  setHTML($('segments'), s.segments.map((x) => {
+    if (!x.ok) return `<li class="seg"><span class="name">${esc(x.label)}</span><span class="val" style="color:var(--ink-4)">?</span><span class="bar"></span><span class="seg-note">Geen meting</span></li>`;
+    const ratio = x.current / x.normal;
+    const tone = !a.live ? 'grey' : ratio < 1.25 ? 'green' : ratio < 2 ? 'orange' : 'red';
+    const slow = !!words[tone];
+    const fill = slow ? TONES[tone] : 'var(--ink-4)';
+    const ink = slow ? TONE_INK[tone] : 'var(--ink)';
+    return `<li class="seg">
+      <span class="name">${esc(x.label)}</span>
+      <span class="val" style="color:${ink}">${x.speed} km/u</span>
+      <span class="bar" aria-hidden="true"><i style="width:${Math.min(100, (x.speed / max) * 100).toFixed(1)}%;background:${fill}"></i><b style="left:${Math.min(100, (x.normalSpeed / max) * 100).toFixed(1)}%"></b></span>
+      ${slow ? `<span class="seg-note"><strong style="color:${ink}">${words[tone]}</strong>, normaal ${x.normalSpeed}</span>` : `<span class="sr">normaal ${x.normalSpeed} km/u</span>`}
+    </li>`;
+  }).join(''));
+}
+
+// ---------- kaart (OpenStreetMap via Leaflet, pas geladen als hij nodig is) ----------
+
+let leafletP = null, mapObj = null, mapLayer = null, mapKey = '';
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (!leafletP) leafletP = new Promise((res, rej) => {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet'; css.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';
+    document.head.appendChild(css);
+    const js = document.createElement('script');
+    js.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
+    js.onload = res; js.onerror = rej;
+    document.head.appendChild(js);
+  });
+  return leafletP;
+}
+// Precieze adressen (zoals je huisadres) bewaart de app alleen op dit toestel, nooit in de publieke repo.
+const placesOf = (id) => (store.get('filecheck-places', {})[id] || null);
+function savePlaces(id, from, to) {
+  const all = store.get('filecheck-places', {});
+  all[id] = { from, to };
+  store.set('filecheck-places', all);
+}
+function googleMapsUrl(m, pl) {
+  const dest = pl && pl.to ? encodeURIComponent(pl.to.name) : m.destination ? encodeURIComponent(m.destination) : `${m.end[0]},${m.end[1]}`;
+  const from = pl && pl.from ? pl.from.name : m.originName;
+  const origin = from ? `&origin=${encodeURIComponent(from)}` : '';
+  const via = m.via ? `&waypoints=${m.via[0]},${m.via[1]}` : '';
+  return `https://www.google.com/maps/dir/?api=1${origin}&destination=${dest}${via}&travelmode=driving`;
+}
+// De volledige lijn van A naar B via de gemeten stukken, berekend door OSRM en bewaard op dit toestel.
+async function fullLine(m, pl) {
+  if (m.base && m.base.length > 1 && !pl) return m.base;
+  const start = pl && pl.from ? [pl.from.lat, pl.from.lon] : m.origin;
+  const end = pl && pl.to ? [pl.to.lat, pl.to.lon] : m.end;
+  if (!start || !end) return null;
+  const vias = m.lines.length ? [m.lines[0].p[0], m.lines.at(-1).p.at(-1)] : m.base ? [m.base[0], m.base.at(-1)] : [];
+  const pts = [start, ...vias, end];
+  const key = 'line:' + pts.map((p) => p.map((n) => n.toFixed(4)).join(',')).join(';');
+  const cached = store.get('filecheck-lines', {});
+  if (cached[key]) return cached[key];
+  try {
+    const url = 'https://router.project-osrm.org/route/v1/driving/' + pts.map(([la, lo]) => `${lo},${la}`).join(';') + '?overview=full&geometries=geojson';
+    const o = await fetch(url).then((r) => r.json());
+    if (o.code !== 'Ok') return null;
+    const line = o.routes[0].geometry.coordinates.map(([lo, la]) => [Math.round(la * 1e5) / 1e5, Math.round(lo * 1e5) / 1e5]);
+    const keep = Object.fromEntries(Object.entries(cached).slice(-9));
+    keep[key] = line;
+    store.set('filecheck-lines', keep);
+    return line;
+  } catch { return null; }
+}
+async function drawMap(s, a) {
+  const m = s.map;
+  $('mapCard').hidden = !m;
+  if (!m) return;
+  const pl = placesOf(routeId);
+  $('gmaps').href = googleMapsUrl(m, pl);
+  const slow = m.lines.filter((l) => a.live && l.r >= 1.25).length;
+  setText($('mapNote'), !a.live ? '' : slow ? `${slow} ${slow === 1 ? 'wegvak' : 'wegvakken'} langzaam` : 'Overal normaal');
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark' || (!document.documentElement.getAttribute('data-theme') && darkMQ.matches);
+  const key = `${routeId}|${s.measuredAt}|${a.live}|${dark}|${JSON.stringify(pl)}`;
+  if (key === mapKey && mapObj) return;
+  try { await loadLeaflet(); } catch { $('map').hidden = true; return; }
+  mapKey = key;
+  if (!mapObj) {
+    mapObj = L.map('map', { zoomControl: false, scrollWheelZoom: false, dragging: !L.Browser.mobile, tap: false, attributionControl: true });
+    mapObj.attributionControl.setPrefix(false);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(mapObj);
+  }
+  if (mapLayer) mapLayer.remove();
+  mapLayer = L.layerGroup().addTo(mapObj);
+  const css = getComputedStyle(document.documentElement);
+  const calm = dark ? '#f2f2f2' : '#434343';
+  const color = (r) => (!a.live || r == null ? '#a3a3a3' : r < 1.25 ? calm : r < 2 ? '#e39a2d' : '#e5102c');
+  const line = await fullLine(m, pl);
+  if (line) L.polyline(line, { color: calm, weight: 5, opacity: 0.35, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(mapLayer);
+  else if (m.base) L.polyline(m.base, { color: calm, weight: 5, opacity: 0.35, interactive: false }).addTo(mapLayer);
+  // eerst de rustige stukken, dan de drukke erboven
+  m.lines.slice().sort((x, y) => (x.r || 0) - (y.r || 0)).forEach((l) => {
+    L.polyline(l.p, { color: color(l.r), weight: 5, opacity: 0.95, lineCap: 'round', interactive: false }).addTo(mapLayer);
+  });
+  const startPt = line ? line[0] : m.origin, endPt = line ? line.at(-1) : m.end;
+  const bg = css.getPropertyValue('--bg').trim() || '#fff';
+  if (startPt) L.circleMarker(startPt, { radius: 6, color: calm, weight: 3, fillColor: bg, fillOpacity: 1, interactive: false }).addTo(mapLayer);
+  if (endPt) L.circleMarker(endPt, { radius: 6, color: bg, weight: 2, fillColor: calm, fillOpacity: 1, interactive: false }).addTo(mapLayer);
+  const pts = (line || m.base || []).concat(...m.lines.map((l) => l.p));
+  requestAnimationFrame(() => { mapObj.invalidateSize(); mapObj.fitBounds(L.latLngBounds(pts), { padding: [24, 24] }); });
+}
+
+function renderToday() {
+  const c = cache[routeId];
+  if (!c) return;
+  const { s, p } = c;
+  const now = nowDate();
+  const a = advise(s, p, now);
+  setTone(document.documentElement, a.lvl.key);
+  setText($('title'), s.route.name);
+  setText($('level'), a.lvl.label + (a.trend.text ? ', ' + a.trend.text : ''));
+  setText($('advice'), shortAdvice(a));
+  setText($('sub'), shortSub(a, s, now));
+  $('alt').hidden = !a.alt; setText($('alt'), a.alt);
+  setText($('trip'), `${Math.round(a.nowOpt.trip)} min`);
+  setText($('delay'), a.live ? fmtMin(s.totals.delaySec) : '?');
+  setText($('arrive'), fmtTime(a.nowOpt.arrive));
+  $('noSegments').hidden = !a.noSegments;
+  $('optsCard').hidden = a.noSegments;
+  $('segCard').hidden = a.noSegments;
+  if (!a.noSegments) { drawOptions(a, s, now); drawSegments(s, a); }
+  drawSpark(s, p, now, a.trend);
+  drawMap(s, a);
+  const ageMin = Math.round(a.age);
+  if (!fetching) setText($('age'), `Meting ${fmtTime(new Date(s.measuredAt))}` + (ageMin >= 90 ? `, ${Math.round(ageMin / 60)} uur oud` : ageMin >= 1 ? `, ${ageMin} min oud` : ''));
+  $('age').classList.toggle('stale', !a.live && !a.noSegments);
+}
+
+function showEmpty(empty) {
+  document.querySelectorAll('[data-needs-route]').forEach((el) => { if (empty) el.hidden = true; });
+  $('emptyState').hidden = !empty;
+  if (empty) {
+    setTone(document.documentElement, 'grey');
+    setText($('title'), 'Filecheck');
+    setText($('age'), setupNeeded ? 'Nog niet ingesteld' : '');
+    setText($('emptyTitle'), setupNeeded ? 'Nog één stap op GitHub' : 'Nog geen routes');
+    setText($('emptyText'), setupNeeded
+      ? 'Zet je wachtwoord als secret FILECHECK_KEY in de repo, dan kan de workflow je gegevens versleutelen.'
+      : 'Voeg je eerste route toe. De app zoekt de snelste weg en de meetpunten die erop liggen.');
+  } else {
+    ['level', 'heroBox', 'nowSection', 'sparkCard'].forEach((id) => { $(id).hidden = false; });
+  }
+}
+
+function showError() {
+  setTone(document.documentElement, 'grey');
+  setText($('level'), 'Geen verbinding');
+  setText($('advice'), 'Kon de gegevens niet laden');
+  setText($('sub'), 'Controleer je verbinding. De app probeert het elke minuut opnieuw.');
+}
+
+// ---------- Routes ----------
+
+function routeSummary(r) {
+  const c = cache[r.id];
+  if (!c) return { key: 'grey', label: 'Laden', now: '' };
+  const now = nowDate();
+  const a = advise(c.s, c.p, now);
+  const win = windowOf(c.s.route, now);
+  let txt;
+  if (a.noSegments) txt = `${Math.round(a.nowOpt.trip)} min`;
+  else if (a.before) txt = `Vanaf ${win.fromTxt}`;
+  else if (pickBest(a.opts, c.s, now).late || (a.best.d - now) / 60000 < 4) txt = 'Weg nu';
+  else txt = `Weg om ${fmtTime(a.best.d)}`;
+  return { key: a.lvl.key, label: a.lvl.label, now: txt };
+}
+
+function drawRouteList() {
+  const items = routes.map((r) => {
+    const sum = routeSummary(r);
+    const side = editing
+      ? `<span class="now"><b>Aanpassen</b></span>${chevron}`
+      : `<span class="now"><b>${esc(sum.now)}</b><span>${esc(sum.label)}</span></span>${chevron}`;
+    const body = `<span class="main"><span class="title"><span class="dot" style="background:${TONES[sum.key]}"></span><span>${esc(r.title)}</span></span>
+      <span class="meta">${esc(winText(r))}</span></span>${side}`;
+    const attr = editing ? `data-edit="${esc(r.id)}" aria-label="${esc(r.title)} aanpassen"` : `data-open="${esc(r.id)}" aria-label="${esc(r.title)}, ${esc(sum.now)}, ${esc(sum.label)}"`;
+    return `<li><button type="button" class="rcard" ${attr}>${body}</button></li>`;
+  }).concat(pending.map((p) => `<li><div class="rcard pending"><span class="spinner" aria-hidden="true"></span>
+      <span class="main"><span class="title"><span>${esc(p.title)}</span></span><span class="meta">${esc(p.note || 'Meetpunten zoeken, even geduld')}</span></span></div></li>`));
+  setHTML($('routeList'), items.join(''));
+  setText($('editRoutes'), editing ? 'Klaar' : 'Bewerken');
+  $('editRoutes').setAttribute('aria-pressed', String(editing));
+}
+
+$('editRoutes').addEventListener('click', () => { editing = !editing; setMsg('routesMsg', ''); drawRouteList(); });
+$('addRoute').addEventListener('click', () => openRouteDialog());
+$('emptyAdd').addEventListener('click', () => openRouteDialog());
+$('routeList').addEventListener('click', (e) => {
+  const open = e.target.closest('[data-open]');
+  if (open) { selectRoute(open.dataset.open); location.hash = '#vandaag'; return; }
+  const edit = e.target.closest('[data-edit]');
+  if (edit) openRouteDialog(routes.find((r) => r.id === edit.dataset.edit));
+});
+
+// ---------- Route toevoegen of aanpassen ----------
+
+let editingRoute = null;   // null = nieuwe route
+function setMode(m) {
+  mode = m;
+  $('rMode').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.mode === m)));
+}
+function openRouteDialog(route = null) {
+  editingRoute = route;
+  $('routeForm').reset();
+  picked.from = picked.to = null;
+  setText($('rFromPicked'), ''); setText($('rToPicked'), '');
+  const isEdit = !!route;
+  setText($('routeDlgTitle'), isEdit ? 'Route aanpassen' : 'Route toevoegen');
+  setText($('routeLead'), !isEdit
+    ? 'De app zoekt zelf de snelste route en de meetpunten van NDW die erop liggen.'
+    : route.fixed
+      ? 'De wegvakken van deze route zijn met de hand gekozen. Van en Naar gebruikt de app alleen voor de kaart en Google Maps, en ze blijven op dit toestel.'
+      : 'Laat Van en Naar leeg om dezelfde route te houden. Vul je ze allebei in, dan zoekt de app een nieuwe route.');
+  $('addrFields').hidden = false;
+  const pl = isEdit ? placesOf(route.id) : null;
+  if (pl) { $('rFrom').value = pl.from.name; $('rTo').value = pl.to.name; picked.from = pl.from; picked.to = pl.to; }
+  $('rFrom').placeholder = isEdit && !route.fixed ? 'Leeg laten om te houden' : 'Adres, straat of plaats';
+  $('rTo').placeholder = $('rFrom').placeholder;
+  $('rTitle').value = isEdit ? route.title : '';
+  setMode(isEdit ? route.mode || 'arrive' : 'arrive');
+  $('rStart').value = isEdit ? route.from : '08:00';
+  $('rEnd').value = isEdit ? route.to : '08:15';
+  $('routeDelete').hidden = !isEdit || route.fixed;
+  $('routeDelete').classList.remove('confirm'); setText($('routeDelete'), 'Verwijderen'); $('routeDelete').disabled = false;
+  setMsg('routeMsg', hasToken() ? '' : 'Om op te slaan is een GitHub token nodig. Dat stel je één keer in bij Instellingen.', !hasToken());
+  $('routeDlg').showModal();
+  if (!isEdit) setTimeout(() => $('rTitle').focus(), 50);
+}
+$('routeCancel').addEventListener('click', () => $('routeDlg').close());
+
+async function planRoute(from, to) {
+  const url = `https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=full&geometries=geojson`;
+  const o = await fetch(url).then((r) => r.json());
+  if (o.code !== 'Ok' || !o.routes || !o.routes[0]) throw new Error('Er is geen route gevonden tussen deze adressen.');
+  const rt = o.routes[0];
+  const coords = rt.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
+  // Alles is versleuteld, dus de hele lijn mag mee, inclusief begin en eind.
+  return {
+    geometry: coords.map(([la, lo]) => [Math.round(la * 1e5) / 1e5, Math.round(lo * 1e5) / 1e5]),
+    durationSec: Math.round(rt.duration), distanceM: Math.round(rt.distance),
+    fromName: from.name, toName: to.name,
+  };
+}
+
+// Laat de wijziging meteen zien, ook al moet de workflow nog draaien.
+function applyLocal(id, fields) {
+  const r = routes.find((x) => x.id === id);
+  if (r) Object.assign(r, fields);
+  const c = cache[id];
+  if (c) Object.assign(c.s.route, { name: fields.title, mode: fields.mode, from: fields.from, to: fields.to,
+    arriveFrom: fields.mode === 'arrive' ? fields.from : undefined, arriveBy: fields.mode === 'arrive' ? fields.to : undefined });
+}
+
+$('routeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const r = editingRoute;
+  const title = $('rTitle').value.trim();
+  if (!title) return setMsg('routeMsg', 'Geef de route een titel.', true);
+  const start = $('rStart').value, end = $('rEnd').value;
+  if (!start || !end || end <= start) return setMsg('routeMsg', 'De tweede tijd moet later zijn dan de eerste.', true);
+  const typed = !!($('rFrom').value.trim() || $('rTo').value.trim());
+  if ((!r || typed) && (!picked.from || !picked.to)) {
+    return setMsg('routeMsg', r ? 'Kies bij Van en Naar allebei een adres uit de lijst, of laat ze allebei leeg.' : 'Kies bij Van en Naar een adres uit de lijst.', true);
+  }
+  const prevPl = r ? placesOf(r.id) : null;
+  const placesChanged = !!(picked.from && picked.to) && JSON.stringify(prevPl) !== JSON.stringify({ from: picked.from, to: picked.to });
+  const fieldsChanged = !r || r.title !== title || (r.mode || 'arrive') !== mode || r.from !== start || r.to !== end;
+  // Alleen de adressen van de vaste route veranderd: dat blijft op dit toestel, daar is geen token voor nodig.
+  if (r && r.fixed && !fieldsChanged) {
+    if (placesChanged) savePlaces(r.id, picked.from, picked.to);
+    $('routeDlg').close(); mapKey = ''; renderToday();
+    setMsg('routesMsg', placesChanged ? 'Adressen bewaard op dit toestel.' : '');
+    return;
+  }
+  if (!hasToken()) { $('routeDlg').close(); location.hash = '#instellingen'; return openToken(); }
+  $('routeSave').disabled = true;
+  try {
+    const fields = { title, mode, from: start, to: end };
+    let line = null;
+    if (picked.from && picked.to && !(r && r.fixed) && (!r || placesChanged)) { setMsg('routeMsg', 'Route berekenen...'); line = await planRoute(picked.from, picked.to); }
+    setMsg('routeMsg', 'Opslaan in GitHub...');
+    let id;
+    if (!r) {
+      const slug = title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'route';
+      id = `${slug}-${Math.random().toString(36).slice(2, 6)}`;
+      await updateRoutesFile((d) => { d.routes = (d.routes || []).concat({ id, ...fields, ...line, createdAt: new Date().toISOString() }); }, `Route toegevoegd: ${title}`);
+      pending.push({ id, title, at: Date.now() });
+      store.set('filecheck-pending', pending);
+    } else if (r.fixed) {
+      id = r.id;
+      await updateRoutesFile((d) => { d.overrides = { ...(d.overrides || {}), [id]: fields }; }, `Route aangepast: ${title}`);
+      applyLocal(id, fields);
+    } else {
+      id = r.id;
+      await updateRoutesFile((d) => {
+        d.routes = (d.routes || []).map((x) => (x.id === id ? { ...x, ...fields, ...(line || {}), updatedAt: new Date().toISOString() } : x));
+      }, `Route aangepast: ${title}`);
+      applyLocal(id, fields);
+    }
+    if (picked.from && picked.to) savePlaces(id, picked.from, picked.to);
+    mapKey = '';
+    routeId = id; store.set('filecheck-route', routeId);
+    let note = '';
+    try { await runWorkflow(); } catch (err) { note = err.message; }
+    $('routeDlg').close();
+    editing = false;
+    location.hash = '#routes';
+    drawChips(); drawRouteList(); renderToday();
+    setMsg('routesMsg', note || (r
+      ? (line ? `${title} is aangepast. Over ongeveer een minuut zijn de nieuwe meetpunten er.` : `${title} is aangepast.`)
+      : `${title} is opgeslagen. Over ongeveer een minuut staat de route klaar.`), !!note);
+    pollPending();
+  } catch (err) {
+    setMsg('routeMsg', err.message || 'Er ging iets mis.', true);
+    // de fout staat in het sheet; alleen zonder token sturen we door naar Instellingen
+  } finally {
+    $('routeSave').disabled = false;
+  }
+});
+
+$('routeDelete').addEventListener('click', async () => {
+  const b = $('routeDelete'), r = editingRoute;
+  if (!r || r.fixed) return;
+  if (!b.classList.contains('confirm')) { b.classList.add('confirm'); setText(b, 'Zeker weten?'); return; }
+  if (!hasToken()) { $('routeDlg').close(); location.hash = '#instellingen'; return openToken(); }
+  b.disabled = true;
+  try {
+    await updateRoutesFile((d) => { d.routes = (d.routes || []).filter((x) => x.id !== r.id); }, `Route verwijderd: ${r.title}`);
+    await runWorkflow().catch(() => {});
+    removed.push({ id: r.id, at: Date.now() }); store.set('filecheck-removed', removed);
+    routes = routes.filter((x) => x.id !== r.id);
+    if (routeId === r.id) { routeId = routes[0] && routes[0].id; store.set('filecheck-route', routeId); }
+    $('routeDlg').close();
+    drawRouteList(); drawChips();
+    setMsg('routesMsg', `${r.title} is verwijderd.`);
+  } catch (err) {
+    setMsg('routeMsg', err.message, true);
+    b.disabled = false;
+  }
+});
+
+let pollTimer = null;
+function pollPending() {
+  clearTimeout(pollTimer);
+  if (!pending.length) return;
+  pollTimer = setTimeout(async () => { await load(); if (tab === 'routes') drawRouteList(); pollPending(); }, 20000);
+}
+
+// ---------- Instellingen ----------
+
+function drawSettings() {
+  const ok = hasToken();
+  setHTML($('tokenState'), ok ? '<span class="dot" style="background:var(--green)"></span>Ingesteld' : '<span class="dot" style="background:var(--grey)"></span>Niet ingesteld');
+  $('tokenState').classList.toggle('ok', ok);
+  setText($('openTokenLabel'), ok ? 'Token vervangen' : 'Token instellen');
+  const c = cache[routeId];
+  setText($('lastMeasured'), c ? fmtTime(new Date(c.s.measuredAt)) : 'Onbekend');
+  setText($('passState'), store.get('filecheck-pass', '') ? 'Op dit toestel' : 'Niet ingevuld');
+}
+$('lock').addEventListener('click', () => {
+  try { localStorage.removeItem('filecheck-pass'); } catch {}
+  cryptoKey = null;
+  Object.keys(cache).forEach((k) => delete cache[k]);
+  location.hash = '#vandaag';
+  openUnlock();
+});
+function openToken() {
+  $('token').value = '';
+  setMsg('tokenMsg', '');
+  $('tokenRemove').hidden = !hasToken();
+  $('tokenDlg').showModal();
+  setTimeout(() => $('token').focus(), 50);
+}
+$('openToken').addEventListener('click', openToken);
+$('tokenCancel').addEventListener('click', () => $('tokenDlg').close());
+$('tokenRemove').addEventListener('click', () => {
+  try { localStorage.removeItem('filecheck-token'); } catch {}
+  $('tokenDlg').close(); drawSettings();
+});
+$('tokenForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const v = $('token').value.trim();
+  if (!v) return setMsg('tokenMsg', 'Plak eerst een token in het veld.', true);
+  // meteen testen, zodat je niet pas bij het opslaan van een route merkt dat er iets mist
+  setMsg('tokenMsg', 'Token controleren...');
+  $('tokenSave').disabled = true;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${GH.owner}/${GH.repo}`, { headers: { Authorization: `Bearer ${v}`, Accept: 'application/vnd.github+json' } });
+    if (res.status === 401) throw new Error('GitHub kent dit token niet. Controleer of je het helemaal hebt gekopieerd.');
+    if (!res.ok) throw new Error(`GitHub gaf fout ${res.status}. Kies bij Repository access de repo filecheck.`);
+    const repo = await res.json();
+    if (!repo.permissions || !repo.permissions.push) throw new Error('Het token mag niet schrijven. Zet Contents en Actions op Read and write.');
+    store.set('filecheck-token', v);
+    $('tokenDlg').close();
+    drawSettings();
+  } catch (err) {
+    setMsg('tokenMsg', err.message, true);
+  } finally {
+    $('tokenSave').disabled = false;
+  }
+});
+
+// Weergave: auto (volgt de telefoon), licht of donker. Keuze wordt onthouden.
+const THEMES = ['auto', 'light', 'dark'];
+const darkMQ = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(t) {
+  if (t === 'auto') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', t);
+  document.querySelectorAll('#theme button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themeValue === t)));
+  const dark = t === 'dark' || (t === 'auto' && darkMQ.matches);
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', dark ? '#111111' : '#ffffff'));
+}
+let theme = 'auto';
+try { theme = localStorage.getItem('filecheck-theme') || 'auto'; } catch {}
+if (!THEMES.includes(theme)) theme = 'auto';
+applyTheme(theme);
+$('theme').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-theme-value]');
+  if (!btn) return;
+  theme = btn.dataset.themeValue;
+  try { localStorage.setItem('filecheck-theme', theme); } catch {}
+  applyTheme(theme);
+  mapKey = ''; renderToday();
+});
+darkMQ.addEventListener('change', () => applyTheme(theme));
+
+// ---------- start ----------
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+setInterval(() => { if (!document.hidden) load(); }, 60000);
+setInterval(() => {
+  if (document.hidden) return;
+  if (tab === 'vandaag') renderToday();
+  if (tab === 'routes') drawRouteList();
+}, 15000);
+showTab();
+load();
+pollPending();
+</script>
+</body>
+</html>
