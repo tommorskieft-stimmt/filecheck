@@ -169,10 +169,13 @@ function buildProfile(rows, now) {
   const since = now - PROFILE_DAYS * 86400000;
   const buckets = {};
   const days = new Set();
-  // Het patroon gaat over droge dagen; wat regen doet, rekenen we hieronder apart uit.
+  // Het patroon gaat over eerdere, droge dagen: vandaag telt niet mee (anders vergelijk je vandaag met zichzelf),
+  // en wat regen doet rekenen we hieronder apart uit.
+  const today = local(new Date(now).toISOString()).day;
   for (const r of rows) {
     if (new Date(r.t) < since || isWet(r)) continue;
     const l = local(r.t);
+    if (l.day === today) continue;
     if (l.weekday > 5 || l.minute < PROFILE_FROM || l.minute >= PROFILE_TO) continue;
     days.add(l.day);
     const slot = Math.floor(l.minute / SLOT_MIN) * SLOT_MIN;
@@ -191,6 +194,7 @@ function buildProfile(rows, now) {
   for (const r of rows) {
     if (new Date(r.t) < since || !isWet(r)) continue;
     const l = local(r.t);
+    if (l.day === today) continue;
     if (l.weekday > 5 || l.minute < PROFILE_FROM || l.minute >= PROFILE_TO) continue;
     const slot = Math.floor(l.minute / SLOT_MIN) * SLOT_MIN;
     const dry = [profile[String(l.weekday)], profile.all].map((p) => p && p[slot]).find((v) => v && v.n >= 2);

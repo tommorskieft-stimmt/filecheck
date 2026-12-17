@@ -189,6 +189,11 @@
   .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .wx-chip { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 999px; margin: 0; font-size: 13px; font-weight: 500; white-space: nowrap; background: var(--side); color: var(--ink-2); font-variant-numeric: tabular-nums; }
   .wx-chip.wet { color: var(--orange-ink); }
+  .spark-key { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .spark-key span { display: inline-flex; align-items: center; gap: 6px; }
+  .spark-key i { display: inline-block; width: 18px; height: 0; border-top: 2.5px solid var(--tone); border-radius: 2px; }
+  .spark-key i.k-typ { border-top: 1.5px dashed currentColor; }
+  .spark-key .k-max { margin-left: auto; }
   .wx { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
   .wx li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; font-size: 15px; font-variant-numeric: tabular-nums; }
   .wx li span:first-child { color: var(--muted); }
@@ -368,6 +373,11 @@
     <svg class="spark" id="spark" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Verloop van de vertraging"></svg>
     <div class="empty-chart" id="sparkEmpty" hidden>Nog geen metingen vandaag</div>
     <div class="legend" id="legend" aria-hidden="true"><span id="sparkFrom"></span><span id="sparkTo"></span></div>
+    <div class="spark-key" id="sparkKey">
+      <span><i class="k-today"></i>Vandaag</span>
+      <span id="sparkKeyTyp"><i class="k-typ"></i>Normaal op een werkdag</span>
+      <span class="k-max" id="sparkMax"></span>
+    </div>
   </section>
 
   <section class="card card-pad" id="segCard" aria-labelledby="segTitle" data-needs-route>
@@ -1392,7 +1402,7 @@ function drawSpark(s, profile, now, trend) {
   const svg = $('spark');
   const pts = (s.history || []).filter((p) => now - new Date(p.t) < 4 * 3600000 && new Date(p.t) <= addMin(now, 5));
   const empty = pts.length < 2;
-  svg.hidden = empty; $('legend').hidden = empty; $('sparkEmpty').hidden = !empty;
+  svg.hidden = empty; $('legend').hidden = empty; $('sparkEmpty').hidden = !empty; $('sparkKey').hidden = empty;
   setText($('trend'), trend.text ? trend.text.charAt(0).toUpperCase() + trend.text.slice(1) : '');
   if (empty) return;
   const t0 = new Date(pts[0].t);
@@ -1411,6 +1421,8 @@ function drawSpark(s, profile, now, trend) {
   setHTML(svg, `<path d="${area}" fill="var(--tone)" opacity=".14"/>${typLine}
     <path d="${line}" fill="none" stroke="var(--tone)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`);
   svg.setAttribute('aria-label', `Vertraging van ${fmtTime(t0)} tot ${fmtTime(t1)}, laatste meting ${fmtMin(pts.at(-1).delay)}${typ.length > 1 ? '. De stippellijn is een gewone dag.' : ''}`);
+  $('sparkKeyTyp').hidden = typ.length < 2;
+  setText($('sparkMax'), `Schaal tot ${fmtMin(maxD)}`);
   setText($('sparkFrom'), fmtTime(t0));
   setText($('sparkTo'), fmtTime(t1));
 }
