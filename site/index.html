@@ -1117,8 +1117,8 @@ function googleMapsUrl(m, pl) {
   const dest = pl && pl.to ? encodeURIComponent(pl.to.name) : m.destination ? encodeURIComponent(m.destination) : `${m.end[0]},${m.end[1]}`;
   const from = pl && pl.from ? pl.from.name : m.originName;
   const origin = from ? `&origin=${encodeURIComponent(from)}` : '';
-  const via = m.via ? `&waypoints=${m.via[0]},${m.via[1]}` : '';
-  return `https://www.google.com/maps/dir/?api=1${origin}&destination=${dest}${via}&travelmode=driving`;
+  // Geen tussenstop meesturen: Google maakt daar een omweg van. Google kiest zelf de snelste weg.
+  return `https://www.google.com/maps/dir/?api=1${origin}&destination=${dest}&travelmode=driving`;
 }
 // De volledige lijn van A naar B via de gemeten stukken, berekend door OSRM en bewaard op dit toestel.
 async function fullLine(m, pl) {
