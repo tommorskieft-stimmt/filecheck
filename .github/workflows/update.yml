@@ -35,7 +35,7 @@ jobs:
       - name: Historie ophalen (branch data)
         run: |
           if git ls-remote --exit-code --heads origin data >/dev/null; then
-            git fetch --depth=20 origin data:data
+            git fetch --depth=1 origin data:data
             git worktree add data-branch data
           else
             git worktree add --orphan -b data data-branch
@@ -52,16 +52,21 @@ jobs:
           git config user.name "filecheck"
           git config user.email "filecheck@users.noreply.github.com"
           git add -A
-          if git diff --cached --quiet; then
+          if git rev-parse -q --verify HEAD >/dev/null && git diff --cached --quiet; then
             echo "Geen nieuwe meting"
             exit 0
           fi
-          git commit -q -m "Meting $(date -u +%Y-%m-%dT%H:%MZ)"
-          # Als de app intussen een route heeft opgeslagen, eerst die wijziging ophalen
+          # De branch bestaat steeds uit één commit: oude versies van de (versleutelde) bestanden
+          # stapelen zich dan niet op. De lease voorkomt dat we een route overschrijven die de app net opsloeg.
+          base=$(git rev-parse -q --verify HEAD || echo "")
           for i in 1 2 3; do
-            git push -q origin data && exit 0
-            git fetch -q --depth=20 origin data
-            git rebase -q FETCH_HEAD || { git rebase --abort; exit 1; }
+            c=$(git commit-tree "$(git write-tree)" -m "Metingen $(date -u +%Y-%m-%dT%H:%MZ)")
+            if git push -q --force-with-lease=refs/heads/data:$base origin "$c:refs/heads/data"; then exit 0; fi
+            echo "De app heeft intussen iets opgeslagen, die versie nemen we over"
+            git fetch -q --depth=1 origin data
+            base=$(git rev-parse FETCH_HEAD)
+            git checkout FETCH_HEAD -- routes.json 2>/dev/null || true
+            git add -A
           done
           exit 1
 

@@ -155,6 +155,7 @@
   :root[data-theme="dark"] .map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9); }
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9); } }
   .map-foot { padding: 12px 16px 16px; }
+  .map-hint { margin: 8px 0 0; font-size: 12px; line-height: 1.4; color: var(--muted); text-align: center; }
 
   /* Grafiek */
   svg.spark { width: 100%; height: 96px; display: block; color: var(--ink-4); }
@@ -323,7 +324,7 @@
   </section>
 
   <section class="card opts-card" id="optsCard" aria-labelledby="optsTitle" data-needs-route>
-    <div class="head-row"><h2 class="lbl" id="optsTitle">Vertrekken om</h2></div>
+    <div class="head-row"><h2 class="lbl" id="optsTitle">Vertrekken om</h2><small id="optsNote"></small></div>
     <div class="opts-head" aria-hidden="true"><span>Vertrek</span><span></span><span>Reistijd</span><span>Aankomst</span></div>
     <ul class="opts" id="opts"></ul>
   </section>
@@ -331,7 +332,8 @@
   <section class="card map-card" id="mapCard" aria-labelledby="mapTitle" hidden data-needs-route>
     <div class="head-row"><h2 class="lbl" id="mapTitle">Route</h2><small id="mapNote"></small></div>
     <div class="map" id="map" role="img" aria-label="Kaart van de route met de drukte per wegvak"></div>
-    <div class="map-foot"><a class="btn btn-block" id="gmaps" href="#" target="_blank" rel="noopener">Open in Google Maps</a></div>
+    <div class="map-foot"><a class="btn btn-block" id="gmaps" href="#" target="_blank" rel="noopener">Open in Google Maps</a>
+      <p class="map-hint">Google kiest zelf een weg met eigen verkeersinformatie, dus de tijd kan iets afwijken.</p></div>
   </section>
 
   <section class="card card-pad" id="worksCard" aria-labelledby="worksTitle" hidden data-needs-route>
@@ -532,11 +534,6 @@ function local(d) {
   const p = Object.fromEntries(localFmt.formatToParts(d).map((x) => [x.type, x.value]));
   return { weekday: WEEKDAYS[p.weekday], minute: Number(p.hour) * 60 + Number(p.minute) + d.getSeconds() / 60 };
 }
-// "08:15" van vandaag in Nederlandse tijd
-function todayAt(hhmm, now) {
-  const [h, m] = hhmm.split(':').map(Number);
-  return addMin(now, h * 60 + m - local(now).minute);
-}
 
 // ---------- patroon ----------
 
@@ -545,6 +542,7 @@ function todayAt(hhmm, now) {
 function typicalDelay(profile, when, field = 'median') {
   if (!profile || !profile.profile) return null;
   const { weekday, minute } = local(when);
+  if (weekday > 5) return null;   // het patroon gaat over werkdagen
   const size = profile.slotMinutes || 10;
   const valueAt = (key, slot) => {
     const v = profile.profile[key] && profile.profile[key][slot];
@@ -575,14 +573,47 @@ function predictDelay(s, profile, pass, now, live) {
   return { delay: Math.max(0, typical + (liveDelay - typicalNow) * w), source: 'both' };
 }
 
+// ---------- tijd in Nederland ----------
+
+const TZ = 'Europe/Amsterdam';
+const ymd = (d) => d.toLocaleDateString('en-CA', { timeZone: TZ });
+// Verschil tussen Nederlandse tijd en UTC op een moment, in minuten (60 of 120).
+function tzOffset(d) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(d).map((x) => [x.type, x.value]));
+  return (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - Math.floor(d.getTime() / 60000) * 60000) / 60000;
+}
+// Het moment van "hh:mm" op een Nederlandse datum (yyyy-mm-dd), ook goed rond de zomertijd.
+function atLocal(day, hhmm) {
+  const [y, mo, d] = day.split('-').map(Number), [h, mi] = hhmm.split(':').map(Number);
+  const wall = Date.UTC(y, mo - 1, d, h, mi);
+  let t = wall - tzOffset(new Date(wall)) * 60000;
+  t = wall - tzOffset(new Date(t)) * 60000;
+  return new Date(t);
+}
+const todayAt = (hhmm, now) => atLocal(ymd(now), hhmm);
+const isWorkday = (d) => local(d).weekday <= 5;
+function nextWorkday(now) {
+  let d = atLocal(ymd(now), '12:00');
+  do d = addMin(d, 1440); while (!isWorkday(d));
+  return ymd(d);
+}
+function dayName(day, now) {
+  if (day === ymd(now)) return 'Vandaag';
+  if (day === ymd(addMin(atLocal(ymd(now), '12:00'), 1440))) return 'Morgen';
+  const w = atLocal(day, '12:00').toLocaleDateString('nl-NL', { weekday: 'long', timeZone: TZ });
+  return w.charAt(0).toUpperCase() + w.slice(1);
+}
+
 // ---------- varianten en werkzaamheden ----------
 
 // Een status heeft per route een paar varianten (andere wegen). Voor de berekening maken we per variant
 // een "view" met dezelfde vorm als vroeger één route had.
 function viewsOf(s) {
-  if (!s.variants) return [{ ...s, baseMin: (s.route.otherMinutes || 0) + s.totals.normalSec / 60, works: [], name: '' }];
+  if (!s.variants) return [{ ...s, key: '', name: '', baseMin: (s.route.otherMinutes || 0) + s.totals.normalSec / 60, works: [] }];
   return s.variants.map((v) => ({
     ...s,
+    key: v.key || v.name,
     name: v.name,
     route: { ...s.route, minutesToMeasured: v.minutesToMeasured },
     baseMin: v.baseSec / 60,
@@ -594,55 +625,77 @@ function viewsOf(s) {
     works: (v.works || []).map((x) => ({ ...(s.works || []).find((w) => w.id === x.id), ...x })).filter((w) => w.kind),
   }));
 }
-const profileOf = (p, view) => (p && p.variants ? p.variants[view.name] || null : p);
+const profileOf = (p, view) => (p && p.variants ? p.variants[view.key] || p.variants[view.name] || null : p);
 
-const activeAt = (w, t) => (!w.start || new Date(w.start) <= t) && (!w.end || new Date(w.end) > t);
-// Afgesloten tijdens de rit (van vertrek tot aankomst)?
-const closedFor = (view, from, to) => view.works.some((w) => w.kind === 'closed'
-  && (!w.start || new Date(w.start) <= to) && (!w.end || new Date(w.end) > from));
+// Werk met losse tijdvakken (bijvoorbeeld alleen 's nachts) telt alleen binnen die vakken.
+const inPeriods = (w, a, b) => !w.periods || w.periods.some(([x, y]) => new Date(x) < b && (!y || new Date(y) > a));
+const overlaps = (w, a, b) => (!w.start || new Date(w.start) < b) && (!w.end || new Date(w.end) > a) && inPeriods(w, a, b);
+const activeAt = (w, t) => overlaps(w, t, addMin(t, 0.5));
+const isOver = (w, now) => (w.end && new Date(w.end) <= now) || (w.periods && !w.periods.some(([, y]) => !y || new Date(y) > now));
+// Het eerstvolgende (of huidige) tijdvak van een werk.
+function nextSpan(w, now) {
+  if (w.periods) { const p = w.periods.find(([, y]) => !y || new Date(y) > now); if (p) return [new Date(p[0]), p[1] && new Date(p[1])]; }
+  return [w.start && new Date(w.start), w.end && new Date(w.end)];
+}
+// Afgesloten tijdens de rit? Werk met onbekende uren blokkeert niet (dan weten we niet wanneer het dicht is).
+const closedFor = (view, from, to) => view.works.some((w) => w.kind === 'closed' && !w.hoursUnknown && overlaps(w, from, to));
 // Verwachte vertraging van werk dat nu nog niet bezig is (wat nu bezig is, zit al in de live meting).
 const worksDelayMin = (view, t, measuredAt) => view.works
   .filter((w) => w.delayMin && activeAt(w, t) && !activeAt(w, measuredAt))
   .reduce((a, w) => a + w.delayMin, 0);
 
-// Het tijdvenster van een route: aankomen tussen (arrive) of vertrekken tussen (depart).
-function windowOf(r, now) {
+// Het tijdvenster van een route op een dag: aankomen tussen (arrive) of vertrekken tussen (depart).
+function windowOf(r, day) {
   const mode = r.mode || 'arrive';
-  return { mode, from: todayAt(r.from || r.arriveFrom, now), to: todayAt(r.to || r.arriveBy, now), fromTxt: r.from || r.arriveFrom, toTxt: r.to || r.arriveBy };
+  const fromTxt = r.from || r.arriveFrom, toTxt = r.to || r.arriveBy;
+  return { mode, day, from: atLocal(day, fromTxt), to: atLocal(day, toTxt), fromTxt, toTxt };
+}
+// Voor welke dag geven we advies? Vandaag zolang je venster nog niet voorbij is, anders de volgende werkdag.
+function planDay(r, now) {
+  const w = windowOf(r, ymd(now));
+  const passed = w.mode === 'arrive' ? now > w.to : now > addMin(w.to, 15);
+  if (isWorkday(now) && !passed) return { day: w.day, today: true };
+  return { day: nextWorkday(now), today: false };
 }
 
-function options(s, profile, now, live) {
-  const r = s.route;
-  const win = windowOf(r, now);
-  const base = s.baseMin;
-  const first = new Date(Math.ceil(now.getTime() / 300000) * 300000);
-  const list = [{ d: now, isNow: true }];
-  // tot een kwartier na je tijdvenster vooruit rekenen (minstens 80 minuten, hooguit 6 uur)
-  const until = Math.min(addMin(now, 360), Math.max(addMin(now, 80), addMin(win.to, 15)));
-  for (let d = first; d <= until; d = addMin(d, 5)) list.push({ d });
-  const mAt = new Date(s.measuredAt);
-  return list
-    .filter((o, i) => i === 0 || o.d - now >= 60000)
-    .map((o) => {
-      const pass = addMin(o.d, (r.minutesToMeasured ?? 10) + PASS_OFFSET);
-      const p = predictDelay(s, profile, pass, now, live);
-      const trip = base + p.delay / 60 + worksDelayMin(s, pass, mAt);
-      const arrive = addMin(o.d, trip);
-      const blocked = closedFor(s, o.d, arrive);
-      const late = win.mode === 'arrive' ? arrive > addMin(win.to, 0.5) : o.d > addMin(win.to, 0.5);
-      const early = win.mode === 'depart' && o.d < addMin(win.from, -0.5);
-      return { ...o, trip, delay: p.delay, source: p.source, arrive, late, early, blocked };
-    });
+// Eén vertrekmoment doorrekenen.
+function optionAt(s, profile, d, now, live, win, isNow = false) {
+  const pass = addMin(d, (s.route.minutesToMeasured ?? 10) + PASS_OFFSET);
+  const p = predictDelay(s, profile, pass, now, live);
+  const trip = s.baseMin + p.delay / 60 + worksDelayMin(s, pass, new Date(s.measuredAt));
+  const tripR = Math.max(1, Math.round(trip));
+  const start = new Date(Math.floor(d.getTime() / 60000) * 60000);
+  const arrive = addMin(start, tripR);
+  const late = win.mode === 'arrive' ? arrive > win.to : start > win.to;
+  const early = win.mode === 'depart' && start < win.from;
+  return { d, isNow, trip, tripR, delay: p.delay, source: p.source, arrive, late, early, blocked: closedFor(s, d, arrive) };
 }
 
-function pickBest(opts, s, now) {
-  const win = windowOf(s.route, now);
+function options(s, profile, now, live, plan) {
+  const win = windowOf(s.route, plan.day);
+  const list = [];
+  let from, until;
+  if (plan.today) {
+    list.push(optionAt(s, profile, now, now, live, win, true));
+    from = new Date(Math.ceil((now.getTime() + 60000) / 300000) * 300000);
+    // tot een kwartier na je tijdvenster vooruit rekenen (minstens 80 minuten, hooguit 6 uur)
+    until = new Date(Math.min(addMin(now, 360), Math.max(addMin(now, 80), addMin(win.to, 15))));
+  } else {
+    from = addMin(win.from, win.mode === 'arrive' ? -90 : -15);
+    until = addMin(win.to, 15);
+  }
+  for (let d = from; d <= until; d = addMin(d, 5)) list.push(optionAt(s, profile, d, now, live && plan.today, win));
+  return list;
+}
+
+function pickBest(opts, win) {
   const open = opts.filter((o) => !o.blocked);
-  const onTime = (open.length ? open : opts).filter((o) => !o.late && !o.early);
+  const pool = open.length ? open : opts;
+  const onTime = pool.filter((o) => !o.late && !o.early);
   if (!onTime.length) {
     // vertrekvenster ligt nog verder dan het uur dat we vooruit rekenen
-    if (win.mode === 'depart' && now < win.from) return { best: opts[0], late: false, before: true };
-    return { best: opts[0], late: true };
+    if (win.mode === 'depart' && opts[0].d < win.from && !opts.some((o) => o.late)) return { best: pool[0], late: false, before: true };
+    return { best: pool[0], late: true };
   }
   // kortste reistijd; bij aankomen ook niet veel te vroeg binnen. Alleen wachten als het minstens een halve minuut scheelt.
   const score = (o) => o.trip + (win.mode === 'arrive' && o.arrive < addMin(win.from, -10) ? (addMin(win.from, -10) - o.arrive) / 60000 * 0.3 : 0);
@@ -673,60 +726,79 @@ function trendFor(history, now) {
 
 function advise(s, profile, now) {
   const r = s.route;
-  const win = windowOf(r, now);
+  const plan = planDay(r, now);
+  const win = windowOf(r, plan.day);
   const noSegments = !s.totals.segments;
   const age = (now - new Date(s.measuredAt)) / 60000;
-  const live = !noSegments && age < STALE_MIN && age > -5;
+  // live alleen als er op deze weg echt iets gemeten is en de meting vers is
+  const live = !noSegments && s.totals.measuredSegments > 0 && age < STALE_MIN && age > -5;
   const lvl = noSegments ? { key: 'grey', label: 'Geen meetpunten' } : live ? levelFor(s.totals.delaySec) : { key: 'grey', label: 'Geen live data' };
   const trend = live ? trendFor(s.history, now) : { dir: 0, text: '' };
-  const opts = options(s, profile, now, live);
-  const { best, late, before } = pickBest(opts, s, now);
-  const nowOpt = opts[0];
+  const opts = options(s, profile, now, live, plan);
+  const nowOpt = plan.today ? opts[0] : optionAt(s, profile, now, now, live, windowOf(r, ymd(now)), true);
+  const { best, late, before } = pickBest(opts, win);
   const hasPattern = opts.some((o) => o.source === 'pattern' || o.source === 'both');
   const there = (t) => (win.mode === 'arrive' ? `je bent rond ${fmtTime(t)} binnen` : `je komt rond ${fmtTime(t)} aan`);
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
   let advice, sub;
   const minsToBest = (best.d - now) / 60000;
-  if (before) {
+  if (!plan.today) {
+    advice = `${dayName(plan.day, now)}: vertrek om ${fmtTime(best.d)}`;
+    sub = `${cap(there(best.arrive))}, na ongeveer ${best.tripR} min onderweg.`
+      + (hasPattern ? ' Verwachting op basis van eerdere dagen.' : ' Nog geen patroon voor dat moment, dit is de normale reistijd.');
+  } else if (before) {
     advice = `Vertrek tussen ${win.fromTxt} en ${win.toTxt}`;
-    sub = `Normaal ben je ${Math.round(nowOpt.trip - nowOpt.delay / 60)} min onderweg. Kijk vlak voor vertrek nog even, dan is er een voorspelling.`;
+    sub = `Normaal ben je ${Math.round(s.baseMin)} min onderweg. Kijk vlak voor vertrek nog even, dan is er een voorspelling.`;
   } else if (late) {
     advice = `Vertrek nu, ${there(nowOpt.arrive)}`;
     sub = win.mode === 'arrive' ? `Voor ${win.toTxt} binnen zijn lukt niet meer.` : `Je wilde tussen ${win.fromTxt} en ${win.toTxt} vertrekken.`;
   } else if (minsToBest < 4) {
     advice = lvl.key === 'green' ? 'Rij nu, de weg is vrij' : 'Vertrek nu';
-    sub = `Verwachte reistijd ${Math.round(best.trip)} min, ${there(best.arrive)}.`;
+    sub = `Verwachte reistijd ${best.tripR} min, ${there(best.arrive)}.`;
   } else {
     advice = `Vertrek om ${fmtTime(best.d)}`;
     const gain = nowOpt.trip - best.trip;
-    sub = `${cap(there(best.arrive))}, na ongeveer ${Math.round(best.trip)} min onderweg.`
+    sub = `${cap(there(best.arrive))}, na ongeveer ${best.tripR} min onderweg.`
       + (gain >= 2 && !nowOpt.early ? ` Dat scheelt ${Math.round(gain)} min ten opzichte van nu vertrekken.` : '');
   }
-  if (noSegments) sub += ' Op deze route liggen geen meetpunten van NDW, dit is de normale reistijd volgens de routeplanner.';
-  else if (!live && !hasPattern) sub += ' Voor dit tijdstip is er geen live meting en geen patroon, dit is de normale reistijd.';
+  if (plan.today && noSegments) sub += ' Op deze weg liggen geen meetpunten van NDW, dit is de normale reistijd volgens de routeplanner.';
+  else if (plan.today && !live && !hasPattern) sub += ' Voor dit tijdstip is er geen live meting en geen patroon, dit is de normale reistijd.';
 
   // later vertrekken als dat veel scheelt (alleen bij een vaste aankomsttijd)
   let alt = '';
-  const later = win.mode === 'arrive' && opts.filter((o) => o.late && o.d > best.d).sort((a, b) => a.trip - b.trip)[0];
+  const later = plan.today && win.mode === 'arrive' && opts.filter((o) => o.late && o.d > best.d && !o.blocked).sort((a, b) => a.trip - b.trip)[0];
   if (later && best.trip - later.trip >= 5) {
-    alt = `Liever later? Om ${fmtTime(later.d)} weg kost je naar verwachting ${Math.round(later.trip)} min, dan ben je rond ${fmtTime(later.arrive)} binnen.`;
+    alt = `Liever later? Om ${fmtTime(later.d)} weg kost je naar verwachting ${later.tripR} min, dan ben je rond ${fmtTime(later.arrive)} binnen.`;
   }
 
-  return { lvl, trend, advice, sub, alt, opts, best, nowOpt, live, age, hasPattern, before, noSegments };
+  return { lvl, trend, advice, sub, alt, opts, best, nowOpt, live, age, hasPattern, before, late, noSegments, plan, win };
 }
 
 // Alle varianten doorrekenen en de snelste kiezen. Een afgesloten weg verliest altijd;
 // bij bijna gelijke tijden houden we de eerste (die de routeplanner zelf als beste ziet).
-const pickedVariant = {};   // route id -> gekozen variant (alleen als je er zelf op tikt)
+// Tik je zelf een weg aan, dan blijft die een half uur gekozen (of tot je de snelste weer aantikt).
+const pinned = {};   // route id -> { name, at }
 function analyse(c, now) {
   const views = viewsOf(c.s);
-  const results = views.map((view) => ({ view, a: advise(view, profileOf(c.p, view), now), profile: profileOf(c.p, view) }));
+  const results = views.map((view) => {
+    const profile = profileOf(c.p, view);
+    return { view, profile, a: advise(view, profile, now) };
+  });
   const score = (x) => x.a.best.trip + (x.a.best.blocked ? 1000 : 0) + (x.a.best.late ? 100 : 0);
   let best = results[0];
   for (const x of results.slice(1)) if (score(x) < score(best) - 1) best = x;
-  const sel = results.find((x) => x.view.name === pickedVariant[c.s.route.id]) || best;
-  return { results, best, sel };
+  const id = c.s.route.id;
+  const pin = pinned[id];
+  let sel = best;
+  if (pin && Date.now() - pin.at < 30 * 60000) sel = results.find((x) => x.view.name === pin.name) || best;
+  else delete pinned[id];
+  // alle wegen vergelijken op hetzelfde vertrekmoment: dat van het advies
+  const T = sel.a.best.d;
+  for (const x of results) x.atT = x.a.opts.find((o) => +o.d === +T) || x.a.best;
+  const open = results.filter((x) => !x.atT.blocked);
+  const fastest = (open.length ? open : results).reduce((m, x) => (x.atT.trip < m.atT.trip - 0.5 ? x : m));
+  return { results, best, sel, fastest, T, isPinned: sel !== best };
 }
 
 // ---------- tekenen ----------
@@ -780,7 +852,12 @@ async function readRoutesFile() {
   if (!res.ok) throw new Error(`GitHub gaf fout ${res.status} bij het lezen van de routes.`);
   const j = await res.json();
   const raw = JSON.parse(b64decode(j.content));
-  const data = isEnvelope(raw) ? JSON.parse(await decryptEnv(raw, await ensureKey())) : { routes: [] };
+  let data;
+  try {
+    data = isEnvelope(raw) ? JSON.parse(await decryptEnv(raw, await ensureKey())) : { routes: raw.routes || [] };
+  } catch {
+    throw new Error('Je wachtwoord past niet bij de opgeslagen routes. Vergrendel bij Instellingen en vul het opnieuw in.');
+  }
   return { data, sha: j.sha };
 }
 
@@ -945,7 +1022,8 @@ async function fetchData(path) {
 function bust() { return '?t=' + Date.now(); }
 let setupNeeded = false;
 async function loadIndex() {
-  let list = await fetchData('routes.json').catch((e) => { if (e instanceof LockedError) throw e; return { routes: [] }; });
+  // Een fout (offline, site wordt bijgewerkt) is iets anders dan "geen routes": dan houden we de vorige lijst.
+  let list = await fetchData('routes.json');
   setupNeeded = list.filecheck === 'setup';
   if (setupNeeded) list = { routes: [] };
   removed = removed.filter((x) => Date.now() - x.at < 15 * 60000);
@@ -975,6 +1053,8 @@ let fetching = false;
 async function requestFresh(force = false) {
   const c = cache[routeId];
   if (!c || !hasToken() || fetching) return;
+  const t = local(new Date());
+  if (t.weekday > 5 || t.minute < 5 * 60 || t.minute > 20 * 60) return;
   const age = (Date.now() - new Date(c.s.measuredAt)) / 60000;
   const lastAsk = store.get('filecheck-dispatch', 0);
   if (!force && age < STALE_FETCH_MIN) return;
@@ -999,6 +1079,7 @@ async function requestFresh(force = false) {
 // ---------- ontgrendelen ----------
 
 function openUnlock(reason = '') {
+  if ($('unlockDlg').open) return;   // al open: laat staan wat je aan het typen bent
   setMsg('unlockMsg', reason === 'wrong' ? 'Dit wachtwoord past niet bij de gegevens. Probeer het opnieuw.' : '', reason === 'wrong');
   $('pass').value = '';
   if (!$('unlockDlg').open) $('unlockDlg').showModal();
@@ -1015,8 +1096,11 @@ $('unlockForm').addEventListener('submit', async (e) => {
     const key = await deriveKey(v);
     const res = await fetch('check.json' + bust(), { cache: 'no-store' });
     if (res.ok) {
-      const env = await res.json();
-      if (await decryptEnv(env, key) !== 'filecheck') throw new Error('x');
+      if (await decryptEnv(await res.json(), key) !== 'filecheck') throw new Error('x');
+    } else {
+      // geen controlebestand (de site wordt net bijgewerkt): dan met de lijst van routes controleren
+      const idx = await fetch('routes.json' + bust(), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (isEnvelope(idx)) await decryptEnv(idx, key);
     }
     store.set('filecheck-pass', v);
     cryptoKey = key;
@@ -1029,10 +1113,12 @@ $('unlockForm').addEventListener('submit', async (e) => {
   }
 });
 
-let loading = false;
+let loading = false, loadAgain = false;
 async function load(force = false) {
-  if (loading) return;
+  if ($('unlockDlg').open) return;
+  if (loading) { loadAgain = true; return; }
   loading = true;
+  loadAgain = false;
   try {
     await loadIndex();
     drawChips();
@@ -1045,9 +1131,11 @@ async function load(force = false) {
     if (tab === 'instellingen') drawSettings();
   } catch (e) {
     if (e instanceof LockedError) openUnlock(e.message);
+    else if (cache[routeId]) { renderToday(); setText($('age'), 'Geen verbinding, dit is de laatste meting'); }
     else showError();
   } finally {
     loading = false;
+    if (loadAgain) load();
   }
 }
 
@@ -1075,41 +1163,48 @@ function selectRoute(id) {
 
 // Korte zin onder het advies; de berekening zelf komt uit advise().
 function shortSub(a, s, now) {
-  const win = windowOf(s.route, now);
-  const normalMin = Math.round(a.nowOpt.trip - a.nowOpt.delay / 60);
-  if (a.noSegments || a.before) return `Normaal ${normalMin} min onderweg.`;
-  if (pickBest(a.opts, s, now).late) {
+  const win = a.win;
+  if (!a.plan.today) return `${win.mode === 'arrive' ? 'Binnen' : 'Aankomst'} rond ${fmtTime(a.best.arrive)}, ${a.best.tripR} min onderweg.`;
+  if (a.before) return `Normaal ${Math.round(s.baseMin)} min onderweg.`;
+  if (a.late) {
     return win.mode === 'arrive' ? `Voor ${win.toTxt} binnen lukt niet meer.` : `Je wilde tussen ${win.fromTxt} en ${win.toTxt} vertrekken.`;
   }
   const gain = Math.round(a.nowOpt.trip - a.best.trip);
   if (win.mode === 'arrive') {
     return `Binnen rond ${fmtTime(a.best.arrive)}` + (a.best !== a.opts[0] && gain >= 2 ? `, ${gain} min sneller dan nu.` : '.');
   }
-  return `Aankomst rond ${fmtTime(a.best.arrive)}, ${Math.round(a.best.trip)} min onderweg.`;
+  return `Aankomst rond ${fmtTime(a.best.arrive)}, ${a.best.tripR} min onderweg.`;
 }
 const shortAdvice = (a) => (a.advice.startsWith('Vertrek nu,') ? 'Vertrek nu' : a.advice);
+const rideText = (name) => (!name ? '' : /^via /.test(name) ? ` Rij ${name}.` : ` Neem ${name.toLowerCase()}.`);
 
 function drawOptions(a, s, now) {
-  const win = windowOf(s.route, now);
-  const inside = a.opts.filter((o) => !o.late && !o.early);
-  let list = (win.mode === 'arrive' ? inside.slice(-7) : inside.slice(0, 7));
-  if (!list.includes(a.opts[0])) list = [a.opts[0]].concat(list.slice(0, 6));
-  const outside = a.opts.find((o) => o.late);
-  if (outside && !list.includes(outside)) list.push(outside);
-  const max = Math.max(...list.map((o) => o.trip));
+  const win = a.win;
+  setText($('optsNote'), a.plan.today ? '' : dayName(a.plan.day, now));
+  const inside = a.opts.filter((o) => !o.late && !o.early && !o.isNow);
+  // zeven rijen rond het advies, plus "Nu" en de eerste te late
+  const bi = inside.indexOf(a.best);
+  let lo = bi < 0 ? (win.mode === 'arrive' ? Math.max(0, inside.length - 7) : 0) : Math.max(0, Math.min(bi - 3, inside.length - 7));
+  const rows = inside.slice(lo, lo + 7);
+  if (!rows.includes(a.best)) rows.push(a.best);
+  if (a.plan.today && !rows.includes(a.opts[0])) rows.push(a.opts[0]);
+  const outside = a.opts.find((o) => o.late && !o.isNow);
+  if (outside && !rows.includes(outside)) rows.push(outside);
+  rows.sort((x, y) => x.d - y.d);
+  const max = Math.max(...rows.map((o) => o.trip));
   let sepShown = false;
-  setHTML($('opts'), list.map((o) => {
+  setHTML($('opts'), rows.map((o) => {
     const isBest = o === a.best && !a.before;
     const out = o.late || o.early;
     let sep = '';
-    if (o.late && !sepShown) { sepShown = true; sep = `<li class="lbl opts-sep">${win.mode === 'arrive' ? 'Te laat' : `Na ${esc(win.toTxt)}`}</li>`; }
+    if (o.late && !o.isNow && !sepShown) { sepShown = true; sep = `<li class="lbl opts-sep">${win.mode === 'arrive' ? 'Te laat' : `Na ${esc(win.toTxt)}`}</li>`; }
     const label = o.isNow ? 'Nu' : fmtTime(o.d);
-    const sr = `Vertrek ${o.isNow ? 'nu' : 'om ' + fmtTime(o.d)}, ${Math.round(o.trip)} minuten, aankomst ${fmtTime(o.arrive)}${isBest ? ', advies' : ''}${out ? ', buiten je tijden' : ''}`;
+    const sr = `Vertrek ${o.isNow ? 'nu' : 'om ' + fmtTime(o.d)}, ${o.blocked ? 'weg dicht' : o.tripR + ' minuten'}, aankomst ${fmtTime(o.arrive)}${isBest ? ', advies' : ''}${out ? ', buiten je tijden' : ''}`;
     return `${sep}<li class="opt${isBest ? ' best' : ''}${out ? ' out' : ''}">
       <span class="sr">${sr}</span>
       <span class="t" aria-hidden="true">${label}${isBest ? '<small>Advies</small>' : ''}</span>
       <span class="b" aria-hidden="true"><i style="width:${((o.trip / max) * 100).toFixed(0)}%"></i></span>
-      <span class="trip" aria-hidden="true">${o.blocked ? 'Dicht' : `${Math.round(o.trip)} min`}</span>
+      <span class="trip" aria-hidden="true">${o.blocked ? 'Dicht' : `${o.tripR} min`}</span>
       <span class="arr" aria-hidden="true">${fmtTime(o.arrive)}</span>
     </li>`;
   }).join(''));
@@ -1146,25 +1241,32 @@ const KIND = {
   closed: ['Afgesloten', 'red'], oneway: ['Eén richting dicht', 'orange'], lanes: ['Minder rijstroken', 'orange'],
   accident: ['Ongeval', 'red'], breakdown: ['Pechgeval', 'orange'], event: ['Evenement', 'grey'], works: ['Werkzaamheden', 'grey'],
 };
-const fmtDay = (d) => d.toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/Amsterdam' });
-const dayKey = (d) => d.toLocaleDateString('en-CA', { timeZone: 'Europe/Amsterdam' });
+const fmtDay = (d) => d.toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short', timeZone: TZ });
 function dayText(d, now) {
-  if (dayKey(d) === dayKey(now)) return 'vandaag';
-  if (dayKey(d) === dayKey(addMin(now, 1440))) return 'morgen';
+  if (ymd(d) === ymd(now)) return 'vandaag';
+  if (ymd(d) === ymd(addMin(atLocal(ymd(now), '12:00'), 1440))) return 'morgen';
   return fmtDay(d);
 }
 function whenText(w, now) {
-  const st = w.start && new Date(w.start), en = w.end && new Date(w.end);
+  const [st, en] = nextSpan(w, now);
   const at = (d) => `${dayText(d, now)} ${fmtTime(d)}`;
-  if (st && st > now) return `Vanaf ${at(st)}` + (en ? (dayKey(st) === dayKey(en) ? ` tot ${fmtTime(en)}` : ` tot ${at(en)}`) : '');
+  const more = w.periods && w.periods.length > 1 ? ', en op meer momenten' : '';
+  if (w.hoursUnknown) return 'Op bepaalde uren' + (en ? `, tot ${at(en)}` : '');
+  if (st && st > now) return `Vanaf ${at(st)}` + (en ? (ymd(st) === ymd(en) ? ` tot ${fmtTime(en)}` : ` tot ${at(en)}`) : '') + more;
   if (!en) return 'Nu';
-  return en - now > 60 * 86400000 ? `Nu, nog maanden` : `Nu, tot ${at(en)}`;
+  return (en - now > 60 * 86400000 ? 'Nu, nog maanden' : `Nu, tot ${at(en)}`) + more;
 }
 const workTitle = (w) => w.title || `${KIND[w.kind][0]}${w.road ? ` op de ${w.road}` : ''}`;
+const cap1 = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
 // Melding bovenaan als een weg dicht is.
 function worksAlert(an, now) {
-  const closedNow = (v) => v.works.find((w) => w.kind === 'closed' && activeAt(w, now));
+  // Advies voor een andere dag: alleen melden als je weg op dat moment dicht is
+  if (!an.sel.a.plan.today) {
+    const w = an.sel.view.works.find((x) => x.kind === 'closed' && !x.hoursUnknown && overlaps(x, an.T, an.sel.a.best.arrive));
+    return w ? `Let op: ${workTitle(w)}. Je route is dan dicht, gebruik Google Maps voor een omleiding.` : '';
+  }
+  const closedNow = (v) => v.works.find((w) => w.kind === 'closed' && !w.hoursUnknown && activeAt(w, now));
   const own = closedNow(an.sel.view);
   if (own) {
     const other = an.results.find((x) => !closedNow(x.view));
@@ -1172,38 +1274,42 @@ function worksAlert(an, now) {
       : `Let op: ${workTitle(own)}. Je route is nu dicht, gebruik Google Maps voor een omleiding.`;
   }
   const elsewhere = an.results.map((x) => [x.view, closedNow(x.view)]).find(([, w]) => w);
-  return elsewhere ? `${elsewhere[0].name.charAt(0).toUpperCase() + elsewhere[0].name.slice(1)} is nu dicht (${workTitle(elsewhere[1])}), daarom rij je ${an.sel.view.name}.` : '';
+  return elsewhere ? `${cap1(elsewhere[0].name)} is nu dicht (${workTitle(elsewhere[1])}), daarom rij je ${an.sel.view.name}.` : '';
 }
 
 function drawVariants(an, now) {
   const card = $('varCard');
   card.hidden = an.results.length < 2;
   if (card.hidden) return;
+  const sel = an.sel.a;
+  setText($('varNote'), an.isPinned ? 'Zelf gekozen' : sel.best.isNow ? 'Als je nu vertrekt'
+    : sel.plan.today ? `Bij vertrek om ${fmtTime(an.T)}` : `${dayName(sel.plan.day, now)} om ${fmtTime(an.T)}`);
   setHTML($('vars'), an.results.map((x) => {
-    const v = x.view, o = x.a.nowOpt;
-    const isSel = x === an.sel, isBest = x === an.best;
-    const closed = closedFor(v, now, o.arrive);
+    const v = x.view, o = x.atT;
     const bits = [`${(v.distanceM / 1000).toFixed(1).replace('.', ',')} km`];
-    if (x.a.live && v.totals.delaySec >= 60) bits.push(`${Math.round(v.totals.delaySec / 60)} min vertraging`);
+    if (x.a.live && v.totals.delaySec >= 60) bits.push(`nu ${Math.round(v.totals.delaySec / 60)} min vertraging`);
     const n = v.works.filter((w) => activeAt(w, now)).length;
     if (n) bits.push(`${n} ${n === 1 ? 'melding' : 'meldingen'}`);
-    const tag = !closed && isBest ? '<span class="tag">Snelst</span>' : '';
-    return `<li><button type="button" class="var${closed ? ' closed' : ''}" data-variant="${esc(v.name)}" aria-pressed="${isSel}">
-      <span class="n">${esc(v.name.charAt(0).toUpperCase() + v.name.slice(1))}${tag}</span>
+    const tag = !o.blocked && x === an.fastest ? '<span class="tag">Snelst</span>' : '';
+    return `<li><button type="button" class="var${o.blocked ? ' closed' : ''}" data-variant="${esc(v.name)}" aria-pressed="${x === an.sel}">
+      <span class="n">${esc(cap1(v.name))}${tag}</span>
       <span class="m">${esc(bits.join(', '))}</span>
-      <span class="t">${closed ? 'Dicht' : `${Math.round(o.trip)} min`}</span>
+      <span class="t">${o.blocked ? 'Dicht' : `${o.tripR} min`}</span>
     </button></li>`;
-  }).join(''));
+  }).join('') + (an.isPinned ? '<li><button type="button" class="var" data-variant="" style="min-height:44px"><span class="m">Terug naar automatisch kiezen</span></button></li>' : ''));
 }
 $('vars').addEventListener('click', (e) => {
   const b = e.target.closest('[data-variant]');
-  if (!b || !routeId) return;
-  pickedVariant[routeId] = b.dataset.variant;
+  if (!b || !routeId || !cache[routeId]) return;
+  const an = analyse(cache[routeId], nowDate());
+  // de snelste aantikken (of "terug naar automatisch") zet het automatisch kiezen weer aan
+  if (!b.dataset.variant || b.dataset.variant === an.best.view.name) delete pinned[routeId];
+  else pinned[routeId] = { name: b.dataset.variant, at: Date.now() };
   renderToday();
 });
 
 function drawWorks(s, now) {
-  const list = s.works.slice().sort((x, y) => (activeAt(y, now) - activeAt(x, now)) || x.along - y.along);
+  const list = s.works.filter((w) => !isOver(w, now)).sort((x, y) => (activeAt(y, now) - activeAt(x, now)) || x.along - y.along);
   $('worksCard').hidden = false;
   const nowCount = list.filter((w) => activeAt(w, now)).length;
   setText($('worksNote'), [nowCount && `${nowCount} nu`, list.length - nowCount && `${list.length - nowCount} gepland`].filter(Boolean).join(', '));
@@ -1214,15 +1320,17 @@ function drawWorks(s, now) {
     const meta = [whenText(w, now)];
     if (w.delayMin) meta.push(`tot ${w.delayMin} min vertraging`);
     if (w.source) meta.push(w.source);
-    return `<li class="work"><span class="dot" style="background:${TONES[tone]}"></span>
-      <span class="w-t"><b>${esc(label)}</b>${w.title || w.road ? `, ${esc(w.title || 'op de ' + w.road)}` : ''}</span>
+    const what = w.title || (w.road ? `op de ${w.road}` : '');
+    return `<li class="work"><span class="dot" style="background:${activeAt(w, now) ? TONES[tone] : 'var(--grey)'}"></span>
+      <span class="w-t"><b>${esc(label)}</b>${what ? `, ${esc(what)}` : ''}</span>
       <span class="w-m">${esc(meta.join(', '))}</span>
       ${w.detail ? `<span class="w-d">${esc(w.detail)}</span>` : ''}</li>`;
   }).join('') + (list.length > shown.length ? `<li class="works-empty">En nog ${list.length - shown.length} meer.</li>` : ''));
 }
 
 function drawSegments(s, a) {
-  setText($('segCount'), `${s.totals.segments} wegvakken`);
+  const n = s.segments.length;
+  setText($('segCount'), `${n} ${n === 1 ? 'wegvak' : 'wegvakken'}`);
   const max = Math.max(...s.segments.filter((x) => x.ok).map((x) => x.normalSpeed), 80);
   const words = { orange: 'Langzaam', red: 'Erg langzaam' };
   // Wegvakken zonder meting tonen we niet als eigen regel, alleen hoeveel het er zijn.
@@ -1245,7 +1353,7 @@ function drawSegments(s, a) {
 
 // ---------- kaart (OpenStreetMap via Leaflet, pas geladen als hij nodig is) ----------
 
-let leafletP = null, mapObj = null, mapLayer = null, mapKey = '';
+let leafletP = null, mapObj = null, mapLayer = null, mapKey = '', mapToken = 0;
 function loadLeaflet() {
   if (window.L) return Promise.resolve();
   if (!leafletP) leafletP = new Promise((res, rej) => {
@@ -1303,47 +1411,60 @@ async function drawMap(s, a, others = []) {
   const pl = placesOf(routeId);
   $('gmaps').href = googleMapsUrl(m, pl);
   const slow = m.lines.filter((l) => a.live && l.r >= 1.25).length;
-  setText($('mapNote'), !a.live ? '' : slow ? `${slow} ${slow === 1 ? 'wegvak' : 'wegvakken'} langzaam` : 'Overal normaal');
+  setText($('mapNote'), cap1(s.name || '') + (a.live ? (s.name ? ', ' : '') + (slow ? `${slow} ${slow === 1 ? 'wegvak' : 'wegvakken'} langzaam` : 'overal normaal') : ''));
   const dark = document.documentElement.getAttribute('data-theme') === 'dark' || (!document.documentElement.getAttribute('data-theme') && darkMQ.matches);
-  const key = `${routeId}|${s.name}|${s.measuredAt}|${a.live}|${dark}|${JSON.stringify(pl)}|${s.works.length}`;
+  const now = nowDate();
+  const works = s.works.filter((w) => !isOver(w, now));
+  const key = [routeId, s.name, s.measuredAt, a.live, dark, others.length, works.map((w) => w.id + activeAt(w, now)).join(',')].join('|');
   if (key === mapKey && mapObj) return;
-  try { await loadLeaflet(); } catch { $('map').hidden = true; return; }
   mapKey = key;
+  const token = ++mapToken;
+  try { await loadLeaflet(); } catch {
+    // CDN niet bereikbaar: kaart verbergen en het de volgende keer opnieuw proberen
+    leafletP = null; mapKey = ''; $('map').hidden = true; return;
+  }
+  if (token !== mapToken) return;   // er is intussen een nieuwere tekening begonnen
+  $('map').hidden = false;
   if (!mapObj) {
     mapObj = L.map('map', { zoomControl: false, scrollWheelZoom: false, dragging: !L.Browser.mobile, tap: false, attributionControl: true });
     mapObj.attributionControl.setPrefix(false);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(mapObj);
   }
-  if (mapLayer) mapLayer.remove();
-  mapLayer = L.layerGroup().addTo(mapObj);
-  const css = getComputedStyle(document.documentElement);
-  const calm = dark ? '#f2f2f2' : '#434343';
-  const color = (r) => (!a.live || r == null ? '#a3a3a3' : r < 1.25 ? calm : r < 2 ? '#e39a2d' : '#e5102c');
-  // de andere wegen dun en gestippeld, zodat je ziet waar het verschil zit
-  others.forEach((o) => { if (o.map && o.map.base) L.polyline(o.map.base, { color: calm, weight: 3, opacity: 0.3, dashArray: '2 7', lineCap: 'round', interactive: false }).addTo(mapLayer); });
   const line = await fullLine(m, pl);
-  if (line) L.polyline(line, { color: calm, weight: 5, opacity: 0.35, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(mapLayer);
-  else if (m.base) L.polyline(m.base, { color: calm, weight: 5, opacity: 0.35, interactive: false }).addTo(mapLayer);
-  // eerst de rustige stukken, dan de drukke erboven
-  m.lines.slice().sort((x, y) => (x.r || 0) - (y.r || 0)).forEach((l) => {
-    L.polyline(l.p, { color: color(l.r), weight: 5, opacity: 0.95, lineCap: 'round', interactive: false }).addTo(mapLayer);
-  });
-  const startPt = line ? line[0] : m.origin, endPt = line ? line.at(-1) : m.end;
+  if (token !== mapToken) return;
+  const layer = L.layerGroup();
+  const css = getComputedStyle(document.documentElement);
+  const calm = dark ? '#f2f2f2' : '#1f1f1f';
   const bg = css.getPropertyValue('--bg').trim() || '#fff';
-  if (startPt) L.circleMarker(startPt, { radius: 6, color: calm, weight: 3, fillColor: bg, fillOpacity: 1, interactive: false }).addTo(mapLayer);
-  if (endPt) L.circleMarker(endPt, { radius: 6, color: bg, weight: 2, fillColor: calm, fillOpacity: 1, interactive: false }).addTo(mapLayer);
-  // werkzaamheden: rood als de weg dicht is, oranje bij hinder, grijs voor de rest
-  const now = nowDate();
-  s.works.forEach((w) => {
+  const color = (r) => (!a.live || r == null ? null : r < 1.25 ? null : r < 2 ? '#e39a2d' : '#e5102c');
+  // de andere wegen dun en gestippeld, zodat je ziet waar het verschil zit
+  others.forEach((o) => { if (o.map && o.map.base) L.polyline(o.map.base, { color: dark ? '#9a9a9a' : '#8f8f8f', weight: 3, opacity: 0.55, dashArray: '1 7', lineCap: 'round', interactive: false }).addTo(layer); });
+  // de gekozen weg duidelijk: een witte rand met een donkere lijn erin
+  const route = line || m.base;
+  if (route) {
+    L.polyline(route, { color: bg, weight: 9, opacity: 1, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(layer);
+    L.polyline(route, { color: calm, weight: 5, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(layer);
+  }
+  // drukke stukken in oranje of rood erover
+  m.lines.filter((l) => color(l.r)).sort((x, y) => (x.r || 0) - (y.r || 0)).forEach((l) => {
+    L.polyline(l.p, { color: color(l.r), weight: 6, opacity: 1, lineCap: 'round', interactive: false }).addTo(layer);
+  });
+  const startPt = route ? route[0] : m.origin, endPt = route ? route.at(-1) : m.end;
+  if (startPt) L.circleMarker(startPt, { radius: 6, color: calm, weight: 3, fillColor: bg, fillOpacity: 1, interactive: false }).addTo(layer);
+  if (endPt) L.circleMarker(endPt, { radius: 6, color: bg, weight: 2, fillColor: calm, fillOpacity: 1, interactive: false }).addTo(layer);
+  // werkzaamheden: rood als de weg dicht is, oranje bij hinder, grijs voor de rest; gepland is lichter
+  works.forEach((w) => {
     const [, tone] = KIND[w.kind] || KIND.works;
     const col = { red: '#e5102c', orange: '#e39a2d', grey: '#8f8f8f' }[tone];
     const faded = !activeAt(w, now);
-    (w.lines || []).forEach((ln) => L.polyline(ln, { color: col, weight: 4, opacity: faded ? 0.45 : 0.9, dashArray: faded ? '4 6' : null, interactive: false }).addTo(mapLayer));
+    (w.lines || []).forEach((ln) => L.polyline(ln, { color: col, weight: 4, opacity: faded ? 0.45 : 0.9, dashArray: faded ? '4 6' : null, interactive: false }).addTo(layer));
     const at = (w.lines && w.lines[0] && w.lines[0][Math.floor(w.lines[0].length / 2)]) || (w.points && w.points[0]);
-    if (at) L.circleMarker(at, { radius: 6, color: bg, weight: 2, fillColor: col, fillOpacity: faded ? 0.5 : 1, interactive: false }).addTo(mapLayer);
+    if (at) L.circleMarker(at, { radius: 6, color: bg, weight: 2, fillColor: col, fillOpacity: faded ? 0.5 : 1, interactive: false }).addTo(layer);
   });
-  const pts = (line || m.base || []).concat(...m.lines.map((l) => l.p));
-  requestAnimationFrame(() => { mapObj.invalidateSize(); mapObj.fitBounds(L.latLngBounds(pts), { padding: [24, 24] }); });
+  if (mapLayer) mapLayer.remove();
+  mapLayer = layer.addTo(mapObj);
+  const pts = (route || []).concat(...m.lines.map((l) => l.p));
+  requestAnimationFrame(() => { mapObj.invalidateSize(); if (pts.length) mapObj.fitBounds(L.latLngBounds(pts), { padding: [24, 24] }); });
 }
 
 function renderToday() {
@@ -1356,16 +1477,19 @@ function renderToday() {
   setText($('title'), s.route.name);
   setText($('level'), a.lvl.label + (a.trend.text ? ', ' + a.trend.text : ''));
   setText($('advice'), shortAdvice(a));
-  const multi = an.results.length > 1;
-  setText($('sub'), shortSub(a, s, now) + (multi && s.name ? ` Rij ${s.name}.` : ''));
-  const altText = worksAlert(an, now) || a.alt;
+  setText($('sub'), shortSub(a, s, now) + (an.results.length > 1 ? rideText(s.name) : ''));
+  const alert = worksAlert(an, now);
+  const altText = alert || a.alt;
   $('alt').hidden = !altText; setText($('alt'), altText);
-  $('alt').classList.toggle('error', !!worksAlert(an, now));
-  setText($('trip'), `${Math.round(a.nowOpt.trip)} min`);
-  setText($('delay'), a.live ? fmtMin(s.totals.delaySec) : '?');
-  setText($('arrive'), fmtTime(a.nowOpt.arrive));
+  $('alt').classList.toggle('error', !!alert);
+  // "Als je nu vertrekt": alle drie de getallen uit dezelfde berekening
+  const o = a.nowOpt;
+  setText($('trip'), o.blocked ? 'Dicht' : `${o.tripR} min`);
+  setText($('delay'), a.live || o.delay ? fmtMin(o.delay) : '?');
+  setText($('arrive'), fmtTime(o.arrive));
   // zonder meetpunten op geen enkele weg kan de app geen file zien; vertrektijden tonen we wel
   $('noSegments').hidden = an.results.some((x) => !x.a.noSegments);
+  $('optsCard').hidden = false;
   $('segCard').hidden = a.noSegments;
   drawOptions(a, s, now);
   if (!a.noSegments) drawSegments(s, a);
@@ -1374,7 +1498,9 @@ function renderToday() {
   drawSpark(s, p, now, a.trend);
   drawMap(s, a, an.results.map((x) => x.view).filter((v) => v !== s));
   const ageMin = Math.round(a.age);
-  if (!fetching) setText($('age'), `Meting ${fmtTime(new Date(s.measuredAt))}` + (ageMin >= 90 ? `, ${Math.round(ageMin / 60)} uur oud` : ageMin >= 1 ? `, ${ageMin} min oud` : ''));
+  const mAt = new Date(s.measuredAt);
+  const when = ymd(mAt) === ymd(now) ? fmtTime(mAt) : `${fmtDay(mAt)} ${fmtTime(mAt)}`;
+  if (!fetching) setText($('age'), `Meting ${when}` + (ymd(mAt) !== ymd(now) ? '' : ageMin >= 90 ? `, ${Math.round(ageMin / 60)} uur oud` : ageMin >= 1 ? `, ${ageMin} min oud` : ''));
   $('age').classList.toggle('stale', !a.live && !a.noSegments);
 }
 
@@ -1390,7 +1516,7 @@ function showEmpty(empty) {
       ? 'Zet je wachtwoord als secret FILECHECK_KEY in de repo, dan kan de workflow je gegevens versleutelen.'
       : 'Voeg je eerste route toe. De app zoekt de snelste weg en de meetpunten die erop liggen.');
   } else {
-    ['level', 'heroBox', 'nowSection', 'sparkCard'].forEach((id) => { $(id).hidden = false; });
+    ['level', 'heroBox', 'nowSection', 'sparkCard', 'optsCard'].forEach((id) => { $(id).hidden = false; });
   }
 }
 
@@ -1407,12 +1533,11 @@ function routeSummary(r) {
   const c = cache[r.id];
   if (!c) return { key: 'grey', label: 'Laden', now: '' };
   const now = nowDate();
-  const { view, a } = analyse(c, now).best;
-  const win = windowOf(view.route, now);
+  const { a } = analyse(c, now).sel;
   let txt;
-  if (a.noSegments) txt = `${Math.round(a.nowOpt.trip)} min`;
-  else if (a.before) txt = `Vanaf ${win.fromTxt}`;
-  else if (pickBest(a.opts, view, now).late || (a.best.d - now) / 60000 < 4) txt = 'Weg nu';
+  if (!a.plan.today) txt = `${dayName(a.plan.day, now)} ${fmtTime(a.best.d)}`;
+  else if (a.before) txt = `Vanaf ${a.win.fromTxt}`;
+  else if (a.late || (a.best.d - now) / 60000 < 4) txt = 'Weg nu';
   else txt = `Weg om ${fmtTime(a.best.d)}`;
   return { key: a.lvl.key, label: a.lvl.label, now: txt };
 }
@@ -1460,19 +1585,17 @@ function openRouteDialog(route = null) {
   setText($('routeDlgTitle'), isEdit ? 'Route aanpassen' : 'Route toevoegen');
   setText($('routeLead'), !isEdit
     ? 'De app zoekt zelf de snelste route en de meetpunten van NDW die erop liggen.'
-    : route.fixed
-      ? 'De wegvakken van deze route zijn met de hand gekozen. Van en Naar gebruikt de app alleen voor de kaart en Google Maps, en ze blijven op dit toestel.'
-      : 'Laat Van en Naar leeg om dezelfde route te houden. Vul je ze allebei in, dan zoekt de app een nieuwe route.');
+    : 'Laat Van en Naar leeg om dezelfde route te houden. Vul je ze allebei in, dan zoekt de app een nieuwe route.');
   $('addrFields').hidden = false;
   const pl = isEdit ? placesOf(route.id) : null;
   if (pl) { $('rFrom').value = pl.from.name; $('rTo').value = pl.to.name; picked.from = pl.from; picked.to = pl.to; }
-  $('rFrom').placeholder = isEdit && !route.fixed ? 'Leeg laten om te houden' : 'Adres, straat of plaats';
+  $('rFrom').placeholder = isEdit ? 'Leeg laten om te houden' : 'Adres, straat of plaats';
   $('rTo').placeholder = $('rFrom').placeholder;
   $('rTitle').value = isEdit ? route.title : '';
   setMode(isEdit ? route.mode || 'arrive' : 'arrive');
   $('rStart').value = isEdit ? route.from : '08:00';
   $('rEnd').value = isEdit ? route.to : '08:15';
-  $('routeDelete').hidden = !isEdit || route.fixed;
+  $('routeDelete').hidden = !isEdit;
   $('routeDelete').classList.remove('confirm'); setText($('routeDelete'), 'Verwijderen'); $('routeDelete').disabled = false;
   setMsg('routeMsg', hasToken() ? '' : 'Om op te slaan is een GitHub token nodig. Dat stel je één keer in bij Instellingen.', !hasToken());
   $('routeDlg').showModal();
@@ -1517,19 +1640,13 @@ $('routeForm').addEventListener('submit', async (e) => {
   const prevPl = r ? placesOf(r.id) : null;
   const placesChanged = !!(picked.from && picked.to) && JSON.stringify(prevPl) !== JSON.stringify({ from: picked.from, to: picked.to });
   const fieldsChanged = !r || r.title !== title || (r.mode || 'arrive') !== mode || r.from !== start || r.to !== end;
-  // Alleen de adressen van de vaste route veranderd: dat blijft op dit toestel, daar is geen token voor nodig.
-  if (r && r.fixed && !fieldsChanged) {
-    if (placesChanged) savePlaces(r.id, picked.from, picked.to);
-    $('routeDlg').close(); mapKey = ''; renderToday();
-    setMsg('routesMsg', placesChanged ? 'Adressen bewaard op dit toestel.' : '');
-    return;
-  }
+  if (r && !fieldsChanged && !placesChanged) { $('routeDlg').close(); return; }
   if (!hasToken()) { $('routeDlg').close(); location.hash = '#instellingen'; return openToken(); }
   $('routeSave').disabled = true;
   try {
     const fields = { title, mode, from: start, to: end };
     let line = null;
-    if (picked.from && picked.to && !(r && r.fixed) && (!r || placesChanged)) { setMsg('routeMsg', 'Route berekenen...'); line = await planRoute(picked.from, picked.to); }
+    if (picked.from && picked.to && (!r || placesChanged)) { setMsg('routeMsg', 'Route berekenen...'); line = await planRoute(picked.from, picked.to); }
     setMsg('routeMsg', 'Opslaan in GitHub...');
     let id;
     if (!r) {
@@ -1538,10 +1655,6 @@ $('routeForm').addEventListener('submit', async (e) => {
       await updateRoutesFile((d) => { d.routes = (d.routes || []).concat({ id, ...fields, ...line, createdAt: new Date().toISOString() }); }, `Route toegevoegd: ${title}`);
       pending.push({ id, title, at: Date.now() });
       store.set('filecheck-pending', pending);
-    } else if (r.fixed) {
-      id = r.id;
-      await updateRoutesFile((d) => { d.overrides = { ...(d.overrides || {}), [id]: fields }; }, `Route aangepast: ${title}`);
-      applyLocal(id, fields);
     } else {
       id = r.id;
       await updateRoutesFile((d) => {
@@ -1572,7 +1685,7 @@ $('routeForm').addEventListener('submit', async (e) => {
 
 $('routeDelete').addEventListener('click', async () => {
   const b = $('routeDelete'), r = editingRoute;
-  if (!r || r.fixed) return;
+  if (!r) return;
   if (!b.classList.contains('confirm')) { b.classList.add('confirm'); setText(b, 'Zeker weten?'); return; }
   if (!hasToken()) { $('routeDlg').close(); location.hash = '#instellingen'; return openToken(); }
   b.disabled = true;
@@ -1674,7 +1787,7 @@ $('theme').addEventListener('click', (e) => {
   applyTheme(theme);
   mapKey = ''; renderToday();
 });
-darkMQ.addEventListener('change', () => applyTheme(theme));
+darkMQ.addEventListener('change', () => { applyTheme(theme); mapKey = ''; renderToday(); });
 
 // ---------- start ----------
 

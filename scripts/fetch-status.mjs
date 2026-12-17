@@ -194,8 +194,10 @@ async function loadRoutes() {
     const routes = text ? JSON.parse(text).routes || [] : [];
     return routes.filter((r) => r && r.id && Array.isArray(r.geometry) && r.geometry.length > 1);
   } catch (e) {
-    if (e.code !== 'ENOENT') console.log('routes.json kon niet worden gelezen (verkeerde sleutel?)');
-    return [];
+    if (e.code === 'ENOENT') return [];
+    // Niet stilletjes een lege site maken: dan zou de app "geen routes" tonen.
+    console.log('routes.json kon niet worden ontsleuteld. Klopt de secret FILECHECK_KEY? Er is niets aangepast.');
+    process.exit(1);
   }
 }
 
@@ -220,12 +222,22 @@ async function loadVariants(routes) {
       changed = true;
     } catch (e) {
       console.log('Routeplanner niet bereikbaar, vorige varianten gebruikt');
-      out[r.id] = c ? c.variants : [{ name: 'Snelste route', geometry: r.geometry, durationSec: r.durationSec, distanceM: r.distanceM }];
+      const dist = r.distanceM || lineLength(r.geometry);
+      out[r.id] = c ? c.variants : [{ name: 'Snelste route', geometry: r.geometry, durationSec: r.durationSec || Math.round(dist / (50 / 3.6)), distanceM: Math.round(dist) }];
     }
   }
   for (const id of Object.keys(cache)) if (!routes.some((r) => r.id === id)) { delete cache[id]; changed = true; }
   if (changed) await writeEnc(file, cache);
   return out;
+}
+
+function lineLength(pts) {
+  let m = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const [a, b] = pts[i - 1], [c, d] = pts[i];
+    m += Math.hypot((d - b) * 111320 * Math.cos((a * Math.PI) / 180), (c - a) * 110540);
+  }
+  return m;
 }
 
 // Trajecten zoeken langs de lijn van een variant.
@@ -351,7 +363,9 @@ for (const { r, variants } of planned) {
     if (vAt && (!measuredAt || vAt > measuredAt)) measuredAt = vAt;
     segCount = Math.max(segCount, raw.length);
 
-    const historyFile = resolve(DATA_DIR, 'history', `${await dirFor(r.id + '|' + v.name)}.enc`);
+    // Vaste sleutel voor historie en patroon: welke meetvakken erop liggen (de naam kan veranderen).
+    const vkey = (await dirFor(r.id + '|' + v.segments.map((x) => x.id).sort().join(','))).slice(0, 12);
+    const historyFile = resolve(DATA_DIR, 'history', `${vkey}.enc`);
     let history = await readHistory(historyFile);
     const t = vAt || publishedAt;
     if (raw.length && measured.length >= raw.length / 2 && t && !history.some((h) => h.t === t)) {
@@ -359,7 +373,7 @@ for (const { r, variants } of planned) {
     }
     history = history.filter((h) => now - new Date(h.t) < KEEP_DAYS * 86400000).sort((a, b) => (a.t < b.t ? -1 : 1));
     if (raw.length) await writeEnc(historyFile, historyText(history));
-    profiles[v.name] = buildProfile(history, now);
+    profiles[vkey] = buildProfile(history, now);
 
     const idx = routeIndex(v.geometry);
     const onRoute = [];
@@ -376,6 +390,7 @@ for (const { r, variants } of planned) {
 
     const today = local(t || new Date(now).toISOString()).day;
     outVariants.push({
+      key: vkey,
       name: v.name,
       distanceM: v.distanceM,
       baseSec: Math.round(baseSec),
