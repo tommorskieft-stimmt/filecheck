@@ -38,6 +38,26 @@ export async function fetchVariants(from, to) {
   return nameVariants(variants);
 }
 
+// Jouw eigen route: precies langs de via-punten die je hebt gekozen.
+export async function fetchOwn(points) {
+  if (typeof process !== 'undefined' && process.env.VARIANTS_FILE) {
+    const { readFile } = await import('node:fs/promises');
+    const v = JSON.parse(await readFile(process.env.VARIANTS_FILE, 'utf8'))[0];
+    return { ...v, roads: undefined, name: 'jouw route', own: true };
+  }
+  const url = `${OSRM}${points.map(([la, lo]) => `${lo},${la}`).join(';')}?overview=full&geometries=geojson`;
+  const res = await fetch(url, { headers: { 'User-Agent': 'filecheck (github actions)' }, signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error(`OSRM ${res.status}`);
+  const j = await res.json();
+  if (j.code !== 'Ok' || !j.routes || !j.routes.length) throw new Error('OSRM geen route');
+  const rt = j.routes[0];
+  return {
+    name: 'jouw route', own: true,
+    geometry: rt.geometry.coordinates.map(([lon, lat]) => [r5(lat), r5(lon)]),
+    durationSec: Math.round(rt.duration), distanceM: Math.round(rt.distance),
+  };
+}
+
 // "via A35", "via Weerseloseweg": de langste weg die alleen in deze variant zit.
 export function nameVariants(variants) {
   const used = new Set();

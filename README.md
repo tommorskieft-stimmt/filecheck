@@ -13,6 +13,7 @@ Een kleine webapp die adviseert wanneer je moet vertrekken om de file te vermijd
 ## Snelste weg en werkzaamheden
 
 * **Meerdere wegen per route.** De routeplanner (OSRM) geeft tot drie verschillende wegen van A naar B. De workflow meet ze allemaal; de app kiest live de snelste en laat ze naast elkaar zien. Je kunt er ook zelf een kiezen.
+* **Jouw eigen route.** Rij je net anders dan de routeplanner? Geef bij een route tot drie via-straten op. Die route heet dan "jouw route" en blijft het advies, tenzij een andere weg minstens 3 minuten sneller is of jouw route dicht is.
 * **Reistijd.** De tijd van de routeplanner plus 15 procent voor stoplichten en kruisingen (komt goed overeen met Google), met daarbovenop de vertraging die NDW op dit moment meet.
 * **Werkzaamheden en afsluitingen** uit de NDW bestanden *actueel beeld*, *afsluitingen* en de *planningsfeed* (Melvin, met werk van gemeenten, provincies en Rijkswaterstaat). Werk dat nu of in de komende week op de weg ligt, staat in de app en op de kaart. Een weg die dicht is, wordt nooit geadviseerd.
 

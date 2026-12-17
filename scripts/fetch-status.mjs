@@ -18,7 +18,7 @@ import { gunzipSync } from 'node:zlib';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSites, matchRoute, routeIndex } from './match.mjs';
-import { fetchVariants } from './variants.mjs';
+import { fetchVariants, fetchOwn } from './variants.mjs';
 import { WORK_URLS, parseWorks, matchWork } from './works.mjs';
 import { deriveKey, encrypt, decrypt, isEnvelope, dirFor } from './crypto.mjs';
 
@@ -213,11 +213,19 @@ async function loadVariants(routes) {
   let changed = false;
   for (const r of routes) {
     const from = r.geometry[0], to = r.geometry.at(-1);
-    const sig = [from, to].flat().map((n) => n.toFixed(4)).join(',');
+    const vias = (r.vias || []).filter((v) => Number.isFinite(v.lat) && Number.isFinite(v.lon)).map((v) => [v.lat, v.lon]);
+    const sig = [from, ...vias, to].flat().map((n) => n.toFixed(4)).join(',');
     const c = cache[r.id];
     if (c && c.sig === sig && now - Date.parse(c.fetchedAt) < 7 * 86400000) { out[r.id] = c.variants; continue; }
     try {
-      const variants = await fetchVariants(from, to);
+      let variants = await fetchVariants(from, to);
+      if (vias.length) {
+        // jouw route eerst; alternatieven die (bijna) hetzelfde zijn laten we weg
+        const own = await fetchOwn([from, ...vias, to]);
+        const idx = routeIndex(own.geometry);
+        const same = (v) => v.geometry.filter((p) => idx.locate(idx.proj(p)).d <= 40).length / v.geometry.length >= 0.85;
+        variants = [own, ...variants.filter((v) => !same(v))].slice(0, 3);
+      }
       cache[r.id] = { sig, fetchedAt: new Date(now).toISOString(), variants };
       out[r.id] = variants;
       changed = true;
@@ -393,6 +401,7 @@ for (const { r, variants } of planned) {
     outVariants.push({
       key: vkey,
       name: v.name,
+      own: !!v.own,
       distanceM: v.distanceM,
       baseSec: Math.round(baseSec),
       minutesToMeasured: v.minutesToMeasured,
@@ -409,14 +418,14 @@ for (const { r, variants } of planned) {
     generatedAt: new Date(now).toISOString(),
     publishedAt,
     measuredAt: measuredAt || publishedAt,
-    route: { id: r.id, name: r.title, mode: r.mode, from: r.from, to: r.to, originName: r.fromName || null, destination: r.toName || null },
+    route: { id: r.id, name: r.title, mode: r.mode, from: r.from, to: r.to, originName: r.fromName || null, destination: r.toName || null, vias: (r.vias || []).map((v) => v.name) },
     variants: outVariants,
     works: [...usedWorks.values()],
   };
 
   await writeEnc(resolve(SITE_DIR, 'r', dir, 'status.json'), status);
   await writeEnc(resolve(SITE_DIR, 'r', dir, 'profile.json'), { variants: profiles });
-  index.push({ id: r.id, dir, title: r.title, mode: r.mode, from: r.from, to: r.to, segments: segCount, createdAt: r.createdAt || null });
+  index.push({ id: r.id, dir, title: r.title, mode: r.mode, from: r.from, to: r.to, vias: r.vias || [], fromName: r.fromName || null, toName: r.toName || null, segments: segCount, createdAt: r.createdAt || null });
 }
 
 await writeEnc(resolve(SITE_DIR, 'routes.json'), { generatedAt: new Date(now).toISOString(), routes: index });

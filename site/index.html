@@ -244,6 +244,12 @@
   .sheet .lead { margin: -10px 0 0; color: var(--ink-2); font-weight: 300; }
   .field { display: flex; flex-direction: column; gap: 6px; position: relative; }
   .field > label, .field > .flbl { font-size: 14px; font-weight: 500; }
+  .via-help { font-size: 13px; line-height: 1.4; color: var(--muted); }
+  .via-row { display: flex; flex-direction: column; gap: 4px; position: relative; }
+  .via-in { display: flex; gap: 8px; align-items: center; }
+  .via-in .input { flex: 1; min-width: 0; }
+  .via-x { flex: none; width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+  .via-add { align-self: flex-start; padding-left: 0; }
   .field small { font-size: 13px; color: var(--muted); }
   .input { font: 400 16px var(--font-sans); color: var(--ink); background: var(--bg); border: 1px solid var(--field); border-radius: 8px; height: 44px; padding: 0 12px; width: 100%; }
   .input:focus { outline: 2px solid var(--focus); outline-offset: 0; }
@@ -333,7 +339,7 @@
     <div class="head-row"><h2 class="lbl" id="mapTitle">Route</h2><small id="mapNote"></small></div>
     <div class="map" id="map" role="img" aria-label="Kaart van de route met de drukte per wegvak"></div>
     <div class="map-foot"><a class="btn btn-block" id="gmaps" href="#" target="_blank" rel="noopener">Open in Google Maps</a>
-      <p class="map-hint">Google kiest zelf een weg met eigen verkeersinformatie, dus de tijd kan iets afwijken.</p></div>
+      <p class="map-hint" id="mapHint">Google kiest zelf een weg met eigen verkeersinformatie, dus de tijd kan iets afwijken.</p></div>
   </section>
 
   <section class="card card-pad" id="worksCard" aria-labelledby="worksTitle" hidden data-needs-route>
@@ -456,6 +462,29 @@
       <ul class="suggest" id="rToList" hidden></ul>
       <small class="picked" id="rToPicked"></small>
     </div>
+    </div>
+    <div class="field" id="viaField">
+      <span class="flbl">Via</span>
+      <small class="via-help">Rij je net een andere weg? Voeg de straten toe waar je altijd langs rijdt. Dat wordt jouw route; de app vergelijkt hem met de andere wegen.</small>
+      <div class="via-row" id="rVia0Row" hidden>
+        <div class="via-in"><input class="input" id="rVia0" placeholder="Straat of adres" autocomplete="off" aria-label="Via 1" aria-autocomplete="list" aria-controls="rVia0List">
+          <button type="button" class="btn btn-text via-x" data-via-remove="0" aria-label="Via 1 weghalen"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+        <ul class="suggest" id="rVia0List" hidden></ul>
+        <small class="picked" id="rVia0Picked"></small>
+      </div>
+      <div class="via-row" id="rVia1Row" hidden>
+        <div class="via-in"><input class="input" id="rVia1" placeholder="Straat of adres" autocomplete="off" aria-label="Via 2" aria-autocomplete="list" aria-controls="rVia1List">
+          <button type="button" class="btn btn-text via-x" data-via-remove="1" aria-label="Via 2 weghalen"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+        <ul class="suggest" id="rVia1List" hidden></ul>
+        <small class="picked" id="rVia1Picked"></small>
+      </div>
+      <div class="via-row" id="rVia2Row" hidden>
+        <div class="via-in"><input class="input" id="rVia2" placeholder="Straat of adres" autocomplete="off" aria-label="Via 3" aria-autocomplete="list" aria-controls="rVia2List">
+          <button type="button" class="btn btn-text via-x" data-via-remove="2" aria-label="Via 3 weghalen"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+        <ul class="suggest" id="rVia2List" hidden></ul>
+        <small class="picked" id="rVia2Picked"></small>
+      </div>
+      <button type="button" class="btn btn-text via-add" id="viaAdd">+ Via toevoegen</button>
     </div>
     <div class="field">
       <span class="flbl" id="rModeLbl">Wat staat vast?</span>
@@ -615,6 +644,7 @@ function viewsOf(s) {
     ...s,
     key: v.key || v.name,
     name: v.name,
+    own: !!v.own,
     route: { ...s.route, minutesToMeasured: v.minutesToMeasured },
     baseMin: v.baseSec / 60,
     distanceM: v.distanceM,
@@ -790,8 +820,10 @@ function analyse(c, now) {
   });
   // vergelijken in hele minuten, zoals ze op het scherm staan; bij gelijke tijd wint de eerste
   const score = (x) => x.a.best.tripR + (x.a.best.blocked ? 1000 : 0) + (x.a.best.late ? 100 : 0);
+  // jouw eigen route (met via-punten) houden we, tenzij een andere weg minstens 3 minuten sneller is of hij dicht is
+  const margin = (x) => (x.view.own && !x.a.best.blocked ? 3 : 0);
   let best = results[0];
-  for (const x of results.slice(1)) if (score(x) < score(best)) best = x;
+  for (const x of results.slice(1)) if (score(x) < score(best) - margin(best)) best = x;
   const id = c.s.route.id;
   const pin = pinned[id];
   let sel = best;
@@ -886,7 +918,7 @@ async function runWorkflow() {
 
 // ---------- adres zoeken (PDOK) en route berekenen (OpenStreetMap) ----------
 
-const picked = { from: null, to: null };
+const picked = { from: null, to: null, via0: null, via1: null, via2: null };
 function setupSuggest(key, inputId, listId, pickedId) {
   const input = $(inputId), list = $(listId);
   let timer, seq = 0, results = [];
@@ -924,6 +956,35 @@ function setupSuggest(key, inputId, listId, pickedId) {
 }
 setupSuggest('from', 'rFrom', 'rFromList', 'rFromPicked');
 setupSuggest('to', 'rTo', 'rToList', 'rToPicked');
+[0, 1, 2].forEach((i) => setupSuggest('via' + i, 'rVia' + i, `rVia${i}List`, `rVia${i}Picked`));
+// via-rijen: alleen zoveel tonen als nodig
+function showVias(list) {
+  [0, 1, 2].forEach((i) => {
+    const v = list[i] || null;
+    picked['via' + i] = v;
+    $('rVia' + i).value = v ? v.name : '';
+    setText($(`rVia${i}Picked`), v ? 'Gevonden' : '');
+    $(`rVia${i}Row`).hidden = !v;
+  });
+  $('viaAdd').hidden = list.length >= 3;
+}
+$('viaAdd').addEventListener('click', () => {
+  const i = [0, 1, 2].find((n) => $(`rVia${n}Row`).hidden);
+  if (i == null) return;
+  $(`rVia${i}Row`).hidden = false;
+  $('viaAdd').hidden = [0, 1, 2].every((n) => !$(`rVia${n}Row`).hidden);
+  setTimeout(() => $('rVia' + i).focus(), 30);
+});
+$('viaField').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-via-remove]');
+  if (!b) return;
+  // de rest een plek opschuiven
+  const keep = [0, 1, 2].filter((n) => String(n) !== b.dataset.viaRemove && !$(`rVia${n}Row`).hidden)
+    .map((n) => picked['via' + n] || { pending: $('rVia' + n).value });
+  showVias([]);
+  keep.forEach((v, n) => { $(`rVia${n}Row`).hidden = false; if (v.pending == null) { picked['via' + n] = v; $('rVia' + n).value = v.name; setText($(`rVia${n}Picked`), 'Gevonden'); } else $('rVia' + n).value = v.pending; });
+  $('viaAdd').hidden = keep.length >= 3;
+});
 
 let mode = 'arrive';
 $('rMode').addEventListener('click', (e) => {
@@ -1180,7 +1241,7 @@ function shortSub(a, s, now) {
   return `Aankomst rond ${fmtTime(a.best.arrive)}, ${a.best.tripR} min onderweg.`;
 }
 const shortAdvice = (a) => (a.advice.startsWith('Vertrek nu,') ? 'Vertrek nu' : a.advice);
-const rideText = (name) => (!name ? '' : /^via /.test(name) ? ` Rij ${name}.` : ` Neem ${name.toLowerCase()}.`);
+const rideText = (name) => (!name ? '' : /^via /.test(name) ? ` Rij ${name}.` : name === 'jouw route' ? ' Rij jouw route.' : ` Neem ${name.toLowerCase()}.`);
 
 function drawOptions(a, s, now) {
   const win = a.win;
@@ -1295,7 +1356,7 @@ function drawVariants(an, now) {
     if (x.a.live && v.totals.delaySec >= 60) bits.push(`nu ${Math.round(v.totals.delaySec / 60)} min vertraging`);
     const n = v.works.filter((w) => activeAt(w, now)).length;
     if (n) bits.push(`${n} ${n === 1 ? 'melding' : 'meldingen'}`);
-    const tag = !x.a.best.blocked && x === an.best ? '<span class="tag">Snelst</span>' : '';
+    const tag = !x.a.best.blocked && x === an.best ? '<span class="tag">Advies</span>' : '';
     return `<li><button type="button" class="var${o.blocked ? ' closed' : ''}" data-variant="${esc(v.name)}" aria-pressed="${x === an.sel}">
       <span class="n">${esc(cap1(v.name))}${tag}</span>
       <span class="m">${esc(bits.join(', '))}</span>
@@ -1380,12 +1441,13 @@ function savePlaces(id, from, to) {
   all[id] = { from, to };
   store.set('filecheck-places', all);
 }
-function googleMapsUrl(m, pl) {
+function googleMapsUrl(m, pl, vias = []) {
   const dest = pl && pl.to ? encodeURIComponent(pl.to.name) : m.destination ? encodeURIComponent(m.destination) : `${m.end[0]},${m.end[1]}`;
   const from = pl && pl.from ? pl.from.name : m.originName;
   const origin = from ? `&origin=${encodeURIComponent(from)}` : '';
-  // Geen tussenstop meesturen: Google maakt daar een omweg van. Google kiest zelf de snelste weg.
-  return `https://www.google.com/maps/dir/?api=1${origin}&destination=${dest}&travelmode=driving`;
+  // Alleen bij jouw eigen route sturen we je via-punten mee; anders kiest Google zelf de weg.
+  const way = vias.length ? `&waypoints=${vias.map(encodeURIComponent).join('%7C')}` : '';
+  return `https://www.google.com/maps/dir/?api=1${origin}&destination=${dest}${way}&travelmode=driving`;
 }
 // De volledige lijn van A naar B via de gemeten stukken, berekend door OSRM en bewaard op dit toestel.
 async function fullLine(m, pl) {
@@ -1415,7 +1477,10 @@ async function drawMap(s, a, others = []) {
   $('mapCard').hidden = !m;
   if (!m) return;
   const pl = placesOf(routeId);
-  $('gmaps').href = googleMapsUrl(m, pl);
+  const vias = s.own && s.route.vias ? s.route.vias : [];
+  $('gmaps').href = googleMapsUrl(m, pl, vias);
+  setText($('mapHint'), vias.length ? 'Google Maps rijdt via jouw via-punten (die staan er als tussenstop).'
+    : 'Google kiest zelf een weg met eigen verkeersinformatie, dus de tijd kan iets afwijken.');
   const slow = m.lines.filter((l) => a.live && l.r >= 1.25).length;
   setText($('mapNote'), cap1(s.name || '') + (a.live ? (s.name ? ', ' : '') + (slow ? `${slow} ${slow === 1 ? 'wegvak' : 'wegvakken'} langzaam` : 'overal normaal') : ''));
   const dark = document.documentElement.getAttribute('data-theme') === 'dark' || (!document.documentElement.getAttribute('data-theme') && darkMQ.matches);
@@ -1599,6 +1664,7 @@ function openRouteDialog(route = null) {
   if (pl) { $('rFrom').value = pl.from.name; $('rTo').value = pl.to.name; picked.from = pl.from; picked.to = pl.to; }
   $('rFrom').placeholder = isEdit ? 'Leeg laten om te houden' : 'Adres, straat of plaats';
   $('rTo').placeholder = $('rFrom').placeholder;
+  showVias(isEdit && Array.isArray(route.vias) ? route.vias.filter((v) => v && v.name) : []);
   $('rTitle').value = isEdit ? route.title : '';
   setMode(isEdit ? route.mode || 'arrive' : 'arrive');
   $('rStart').value = isEdit ? route.from : '08:00';
@@ -1611,8 +1677,9 @@ function openRouteDialog(route = null) {
 }
 $('routeCancel').addEventListener('click', () => $('routeDlg').close());
 
-async function planRoute(from, to) {
-  const url = `https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=full&geometries=geojson`;
+async function planRoute(from, to, vias = []) {
+  const pts = [from, ...vias, to].map((p) => `${p.lon},${p.lat}`).join(';');
+  const url = `https://router.project-osrm.org/route/v1/driving/${pts}?overview=full&geometries=geojson`;
   const o = await fetch(url).then((r) => r.json());
   if (o.code !== 'Ok' || !o.routes || !o.routes[0]) throw new Error('Er is geen route gevonden tussen deze adressen.');
   const rt = o.routes[0];
@@ -1621,7 +1688,7 @@ async function planRoute(from, to) {
   return {
     geometry: coords.map(([la, lo]) => [Math.round(la * 1e5) / 1e5, Math.round(lo * 1e5) / 1e5]),
     durationSec: Math.round(rt.duration), distanceM: Math.round(rt.distance),
-    fromName: from.name, toName: to.name,
+    fromName: from.name || null, toName: to.name || null,
   };
 }
 
@@ -1645,16 +1712,32 @@ $('routeForm').addEventListener('submit', async (e) => {
   if ((!r || typed) && (!picked.from || !picked.to)) {
     return setMsg('routeMsg', r ? 'Kies bij Van en Naar allebei een adres uit de lijst, of laat ze allebei leeg.' : 'Kies bij Van en Naar een adres uit de lijst.', true);
   }
+  // via-punten: alles wat je typte moet uit de lijst gekozen zijn
+  const viaRows = [0, 1, 2].filter((n) => !$(`rVia${n}Row`).hidden && $('rVia' + n).value.trim());
+  if (viaRows.some((n) => !picked['via' + n])) return setMsg('routeMsg', 'Kies bij Via een straat of adres uit de lijst, of haal hem weg.', true);
+  const vias = viaRows.map((n) => picked['via' + n]);
+  const viasChanged = JSON.stringify(vias.map((v) => [v.name, v.lat, v.lon])) !== JSON.stringify(((r && r.vias) || []).map((v) => [v.name, v.lat, v.lon]));
   const prevPl = r ? placesOf(r.id) : null;
   const placesChanged = !!(picked.from && picked.to) && JSON.stringify(prevPl) !== JSON.stringify({ from: picked.from, to: picked.to });
   const fieldsChanged = !r || r.title !== title || (r.mode || 'arrive') !== mode || r.from !== start || r.to !== end;
-  if (r && !fieldsChanged && !placesChanged) { $('routeDlg').close(); return; }
+  if (r && !fieldsChanged && !placesChanged && !viasChanged) { $('routeDlg').close(); return; }
   if (!hasToken()) { $('routeDlg').close(); location.hash = '#instellingen'; return openToken(); }
   $('routeSave').disabled = true;
   try {
     const fields = { title, mode, from: start, to: end };
     let line = null;
-    if (picked.from && picked.to && (!r || placesChanged)) { setMsg('routeMsg', 'Route berekenen...'); line = await planRoute(picked.from, picked.to); }
+    if (!r || placesChanged || viasChanged) {
+      setMsg('routeMsg', 'Route berekenen...');
+      let from = picked.from, to = picked.to;
+      if (!from || !to) {
+        // alleen de via-punten veranderd: begin en eind van de bestaande route gebruiken
+        const cur = ((await readRoutesFile()).data.routes || []).find((x) => x.id === r.id);
+        if (!cur || !cur.geometry) throw new Error('De route kon niet worden gelezen. Vul Van en Naar opnieuw in.');
+        from = { name: cur.fromName, lat: cur.geometry[0][0], lon: cur.geometry[0][1] };
+        to = { name: cur.toName, lat: cur.geometry.at(-1)[0], lon: cur.geometry.at(-1)[1] };
+      }
+      line = { ...(await planRoute(from, to, vias)), vias };
+    }
     setMsg('routeMsg', 'Opslaan in GitHub...');
     let id;
     if (!r) {
