@@ -2,3 +2,5 @@ site/status.json
 node_modules/
 .DS_Store
 data-branch/
+test/*.xml.gz
+test/variants.json

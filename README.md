@@ -10,6 +10,12 @@ Een kleine webapp die adviseert wanneer je moet vertrekken om de file te vermijd
 2. **De meting** (`.github/workflows/update.yml`, `scripts/fetch-status.mjs`) haalt de NDW reistijden op, ontsleutelt `routes.json` van de branch `data`, zoekt per route de trajecten (`scripts/match.mjs`), bewaart de meting versleuteld in `history/` op de branch `data` en schrijft versleutelde bestanden voor de site. GitHub Pages publiceert de map `site`.
 3. **De app** (`site/index.html`, één bestand zonder build stap) vraagt één keer je wachtwoord, ontsleutelt alles op je toestel en berekent het advies. Routes toevoegen, aanpassen en verwijderen gaat via de GitHub API met een token op je toestel; de app versleutelt `routes.json` voordat hij hem opslaat.
 
+## Snelste weg en werkzaamheden
+
+* **Meerdere wegen per route.** De routeplanner (OSRM) geeft tot drie verschillende wegen van A naar B. De workflow meet ze allemaal; de app kiest live de snelste en laat ze naast elkaar zien. Je kunt er ook zelf een kiezen.
+* **Reistijd.** De tijd van de routeplanner plus 15 procent voor stoplichten en kruisingen (komt goed overeen met Google), met daarbovenop de vertraging die NDW op dit moment meet.
+* **Werkzaamheden en afsluitingen** uit de NDW bestanden *actueel beeld*, *afsluitingen* en de *planningsfeed* (Melvin, met werk van gemeenten, provincies en Rijkswaterstaat). Werk dat nu of in de komende week op de weg ligt, staat in de app en op de kaart. Een weg die dicht is, wordt nooit geadviseerd.
+
 ## De app
 
 Een menu onderin met drie pagina's:

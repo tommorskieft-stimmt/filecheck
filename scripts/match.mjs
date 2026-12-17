@@ -50,6 +50,23 @@ function locate(p, route, cum) {
   return best;
 }
 
+// Een routelijn klaarzetten om snel afstanden tot de lijn te meten (voor werkzaamheden).
+export function routeIndex(routeLatLon) {
+  const lat0 = routeLatLon.reduce((s, p) => s + p[0], 0) / routeLatLon.length;
+  const proj = projector(lat0);
+  const route = routeLatLon.map(proj);
+  const cum = [0];
+  for (let i = 1; i < route.length; i++) cum.push(cum[i - 1] + Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]));
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of route) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
+  return {
+    proj,
+    length: cum.at(-1),
+    inBox: ([x, y], pad = 100) => x > minX - pad && x < maxX + pad && y > minY - pad && y < maxY + pad,
+    locate: (xy) => locate(xy, route, cum),
+  };
+}
+
 /**
  * route: [[lat, lon], ...] in rijrichting.
  * Geeft de trajecten terug die op de route liggen, gesorteerd langs de route en zonder overlap:
@@ -109,7 +126,7 @@ export function prettyName(name) {
   const rws = name.match(/^([AN]\d+)_[A-Z]+_van_(\d+)_tot_(\d+)/);
   if (rws) return `${rws[1]}, km ${(rws[2] / 1000).toFixed(1).replace('.', ',')} tot ${(rws[3] / 1000).toFixed(1).replace('.', ',')}`;
   // Codes zoals "RWS004932 S10 Rood" (verkeerslichten) zeggen niets
-  if (/^RWS\d{4,}/i.test(name) || !/[A-Za-z]{4,}/.test(name.replace(/rood|groen|links|rechts|rijstrook/gi, ''))) return '';
+  if (/^RWS\d{4,}|^[A-Z]{3}\d{2}_/i.test(name) || !/[A-Za-z]{4,}/.test(name.replace(/rood|groen|links|rechts|rijstrook/gi, ''))) return '';
   if (/\|/.test(name)) return name.split('|').pop().replace(/\s+-\s+/g, ' tot ').replace(/\s+/g, ' ').trim();
   const parts = name.split('_').filter((p) => p && !/^Doorgaand$/i.test(p) && !/^\d+$/.test(p));
   const clean = parts.map((p) => tidy(p.replace(/([a-z])([A-Z])/g, '$1 $2')));

@@ -17,7 +17,9 @@ import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseSites, matchRoute } from './match.mjs';
+import { parseSites, matchRoute, routeIndex } from './match.mjs';
+import { fetchVariants } from './variants.mjs';
+import { WORK_URLS, parseWorks, matchWork } from './works.mjs';
 import { deriveKey, encrypt, decrypt, isEnvelope, dirFor } from './crypto.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -197,29 +199,56 @@ async function loadRoutes() {
   }
 }
 
-// Trajecten zoeken langs de routelijn en de reistijd buiten de meetvakken schatten.
-function planRoute(r, sites) {
-  const matched = matchRoute(sites, r.geometry);
-  const secPerM = r.durationSec / Math.max(1, r.distanceM);
-  const measuredAlong = matched.reduce((a, m) => a + (m.end - m.start), 0);
-  const unmeasured = Math.max(0, r.distanceM - measuredAlong);
+// ---------- varianten ----------
+
+// Per route de varianten van de routeplanner. Die veranderen zelden, dus we bewaren ze een week (versleuteld).
+async function loadVariants(routes) {
+  const file = resolve(DATA_DIR, 'variants.enc');
+  let cache = {};
+  try { cache = JSON.parse((await readEnc(file)) || '{}'); } catch {}
+  const out = {};
+  let changed = false;
+  for (const r of routes) {
+    const from = r.geometry[0], to = r.geometry.at(-1);
+    const sig = [from, to].flat().map((n) => n.toFixed(4)).join(',');
+    const c = cache[r.id];
+    if (c && c.sig === sig && now - Date.parse(c.fetchedAt) < 7 * 86400000) { out[r.id] = c.variants; continue; }
+    try {
+      const variants = await fetchVariants(from, to);
+      cache[r.id] = { sig, fetchedAt: new Date(now).toISOString(), variants };
+      out[r.id] = variants;
+      changed = true;
+    } catch (e) {
+      console.log('Routeplanner niet bereikbaar, vorige varianten gebruikt');
+      out[r.id] = c ? c.variants : [{ name: 'Snelste route', geometry: r.geometry, durationSec: r.durationSec, distanceM: r.distanceM }];
+    }
+  }
+  for (const id of Object.keys(cache)) if (!routes.some((r) => r.id === id)) { delete cache[id]; changed = true; }
+  if (changed) await writeEnc(file, cache);
+  return out;
+}
+
+// Trajecten zoeken langs de lijn van een variant.
+function planVariant(v, sites) {
+  const matched = matchRoute(sites, v.geometry);
+  const secPerM = v.durationSec / Math.max(1, v.distanceM);
   return {
-    ...r,
+    ...v,
     segments: matched.map(({ id, label, length }) => ({ id, label, length })),
-    minutesToMeasured: matched.length ? round(((r.trimStartSec || 0) + matched[0].start * secPerM) / 60) : 0,
-    otherMinutes: round((unmeasured * secPerM * LIGHTS_FACTOR) / 60),
+    matched,
+    minutesToMeasured: matched.length ? round((matched[0].start * secPerM * LIGHTS_FACTOR) / 60) : 0,
   };
 }
 
 // Trajecten waar NDW geen bruikbare naam voor geeft, krijgen de straatnaam op het midden van het vak.
 // PDOK zoekt die op; de uitkomsten bewaren we versleuteld, zodat we het maar één keer vragen.
-async function nameSegments(list) {
+async function nameSegments(segmentLists) {
   const file = resolve(DATA_DIR, 'labels.enc');
   let cache = {};
   try { cache = JSON.parse((await readEnc(file)) || '{}'); } catch {}
   let changed = false;
-  for (const r of list) {
-    for (const seg of r.segments) {
+  for (const list of segmentLists) {
+    for (const seg of list) {
       if (seg.label) continue;
       if (!(seg.id in cache)) {
         const pts = sitePath.get(seg.id) || [];
@@ -243,6 +272,31 @@ async function streetAt(lat, lon) {
   }
 }
 
+// ---------- werkzaamheden ----------
+
+async function loadWorks(bbox) {
+  const files = process.env.WORKS_FILES ? process.env.WORKS_FILES.split(',').filter(Boolean) : process.env.NDW_FILE ? [] : WORK_URLS;
+  const all = new Map();
+  for (const f of files) {
+    try {
+      let gz;
+      if (/^https:/.test(f)) {
+        const res = await fetch(f, { headers: { 'User-Agent': 'filecheck (github actions)' }, signal: AbortSignal.timeout(60000) });
+        if (!res.ok) throw new Error(res.status);
+        gz = Buffer.from(await res.arrayBuffer());
+      } else gz = await readFile(f);
+      for (const w of parseWorks(gunzipSync(gz).toString('utf8'), bbox, now)) {
+        const prev = all.get(w.id);
+        if (!prev) all.set(w.id, w);
+        else for (const k of ['title', 'detail', 'delayMin']) if (prev[k] == null && w[k] != null) prev[k] = w[k];
+      }
+    } catch (e) {
+      console.log(`Werkzaamheden: bestand ${f.split('/').pop()} niet gelezen (${e.message})`);
+    }
+  }
+  return [...all.values()];
+}
+
 // ---------- hoofdprogramma ----------
 
 const now = Date.now();
@@ -252,65 +306,104 @@ const publishedAt = (xml.match(/<com:publicationTime>([^<]+)<\/com:publicationTi
 
 const sites = parseSites(xml);
 const sitePath = new Map(sites.map((x) => [x.id, x.points]));
-const routes = (await loadRoutes()).map((r) => planRoute(r, sites));
-await nameSegments(routes);
+const routes = await loadRoutes();
+const variantsBy = await loadVariants(routes);
+const planned = routes.map((r) => ({ r, variants: variantsBy[r.id].map((v) => planVariant(v, sites)) }));
+await nameSegments(planned.flatMap((p) => p.variants.map((v) => v.segments)));
 
-// Kaartgegevens: de hele routelijn plus per traject de lijn en hoe druk het is (huidige / normale reistijd).
-function mapData(r, raw) {
+// gebied van alle routes, voor het snel filteren van werkzaamheden
+const allPts = planned.flatMap((p) => p.variants.flatMap((v) => v.geometry));
+const bbox = allPts.length
+  ? [Math.min(...allPts.map((p) => p[0])) - 0.01, Math.min(...allPts.map((p) => p[1])) - 0.015, Math.max(...allPts.map((p) => p[0])) + 0.01, Math.max(...allPts.map((p) => p[1])) + 0.015]
+  : [0, 0, 0, 0];
+const works = allPts.length ? await loadWorks(bbox) : [];
+
+function mapData(r, v, raw) {
   const lines = raw
     .map((s) => ({ p: (sitePath.get(s.id) || []).map(([a, b]) => [r5(a), r5(b)]), r: s.ok ? Math.round((s.current / s.normal) * 100) / 100 : null }))
     .filter((l) => l.p.length > 1);
-  const base = r.geometry;
-  const mid = lines.length ? lines[Math.floor(lines.length / 2)].p[0] : base[Math.floor(base.length / 2)];
-  return { lines, base, via: mid, origin: base[0], end: base.at(-1), originName: r.fromName || null, destination: r.toName || null };
+  const base = v.geometry;
+  return { lines, base, origin: base[0], end: base.at(-1), originName: r.fromName || null, destination: r.toName || null };
 }
 
 // Weg met bestanden van routes die niet meer bestaan, zodat er niets achterblijft.
 await rm(resolve(SITE_DIR, 'r'), { recursive: true, force: true });
 
 const index = [];
-for (const r of routes) {
+let matchedWorks = 0;
+for (const { r, variants } of planned) {
   const dir = await dirFor(r.id);
-  const raw = (r.segments || []).map((seg) => readSegment(xml, tableEnd, seg));
-  const segments = mergeHighway(raw).map(finishSegment);
-  const measured = raw.filter((s) => s.ok);
+  const usedWorks = new Map();
+  const outVariants = [];
+  const profiles = {};
+  let measuredAt = null;
+  let segCount = 0;
 
-  const currentSec = raw.reduce((sum, s) => sum + (s.ok ? s.current : fallbackSec(s)), 0);
-  const normalSec = raw.reduce((sum, s) => sum + (s.ok ? s.normal : fallbackSec(s)), 0);
-  const delaySec = measured.reduce((sum, s) => sum + s.delay, 0);
-  const measuredAt = measured.map((s) => s.measuredAt).filter(Boolean).sort().at(-1) || publishedAt;
+  for (const v of variants) {
+    const raw = v.segments.map((seg) => readSegment(xml, tableEnd, seg));
+    const segments = mergeHighway(raw).map(finishSegment);
+    const measured = raw.filter((s) => s.ok);
+    // Reistijd: de routeplanner plus een marge voor stoplichten en kruisingen (komt goed overeen met Google),
+    // met daarbovenop de vertraging die NDW nu meet.
+    const baseSec = v.durationSec * LIGHTS_FACTOR;
+    const delaySec = measured.reduce((sum, s) => sum + Math.max(0, s.delay), 0);
+    const vAt = measured.map((s) => s.measuredAt).filter(Boolean).sort().at(-1) || null;
+    if (vAt && (!measuredAt || vAt > measuredAt)) measuredAt = vAt;
+    segCount = Math.max(segCount, raw.length);
 
-  const historyFile = resolve(DATA_DIR, 'history', `${dir}.enc`);
-  let history = await readHistory(historyFile);
-  if (raw.length && measured.length >= raw.length / 2 && !history.some((h) => h.t === measuredAt)) {
-    history.push({ t: measuredAt, delay: round(delaySec), current: round(currentSec), measured: measured.length });
+    const historyFile = resolve(DATA_DIR, 'history', `${await dirFor(r.id + '|' + v.name)}.enc`);
+    let history = await readHistory(historyFile);
+    const t = vAt || publishedAt;
+    if (raw.length && measured.length >= raw.length / 2 && t && !history.some((h) => h.t === t)) {
+      history.push({ t, delay: round(delaySec), current: round(baseSec + delaySec), measured: measured.length });
+    }
+    history = history.filter((h) => now - new Date(h.t) < KEEP_DAYS * 86400000).sort((a, b) => (a.t < b.t ? -1 : 1));
+    if (raw.length) await writeEnc(historyFile, historyText(history));
+    profiles[v.name] = buildProfile(history, now);
+
+    const idx = routeIndex(v.geometry);
+    const onRoute = [];
+    for (const w of works) {
+      const along = matchWork(w, idx);
+      if (along == null) continue;
+      // op welke weg: het meetvak op die plek, voor werk zonder eigen omschrijving (vaak Rijkswaterstaat)
+      const seg = v.matched.find((m) => along >= m.start - 50 && along <= m.end + 50);
+      const road = seg && /^[AN]\d+,/.test(seg.label) ? seg.label.split(',')[0] : null;
+      onRoute.push({ id: w.id, along: Math.round(along), road });
+      usedWorks.set(w.id, w);
+    }
+    onRoute.sort((a, b) => a.along - b.along);
+
+    const today = local(t || new Date(now).toISOString()).day;
+    outVariants.push({
+      name: v.name,
+      distanceM: v.distanceM,
+      baseSec: Math.round(baseSec),
+      minutesToMeasured: v.minutesToMeasured,
+      totals: { delaySec: round(delaySec), measuredSegments: measured.length, segments: raw.length },
+      segments,
+      map: mapData(r, v, raw),
+      works: onRoute,
+      history: history.filter((h) => local(h.t).day === today).map(({ t: ht, delay }) => ({ t: ht, delay })),
+    });
   }
-  history = history.filter((h) => now - new Date(h.t) < KEEP_DAYS * 86400000).sort((a, b) => (a.t < b.t ? -1 : 1));
-  if (raw.length) await writeEnc(historyFile, historyText(history));
+  matchedWorks += usedWorks.size;
 
-  const today = local(measuredAt || new Date(now).toISOString()).day;
   const status = {
     generatedAt: new Date(now).toISOString(),
     publishedAt,
-    measuredAt,
-    route: {
-      id: r.id, name: r.title, mode: r.mode, from: r.from, to: r.to,
-      arriveFrom: r.mode === 'arrive' ? r.from : undefined,
-      arriveBy: r.mode === 'arrive' ? r.to : undefined,
-      otherMinutes: r.otherMinutes, minutesToMeasured: r.minutesToMeasured, alternative: null,
-    },
-    totals: { currentSec: round(currentSec), normalSec: round(normalSec), delaySec: round(delaySec), measuredSegments: measured.length, segments: raw.length },
-    segments,
-    map: mapData(r, raw),
-    history: history.filter((h) => local(h.t).day === today).map(({ t, delay, current }) => ({ t, delay, current })),
+    measuredAt: measuredAt || publishedAt,
+    route: { id: r.id, name: r.title, mode: r.mode, from: r.from, to: r.to, originName: r.fromName || null, destination: r.toName || null },
+    variants: outVariants,
+    works: [...usedWorks.values()],
   };
 
   await writeEnc(resolve(SITE_DIR, 'r', dir, 'status.json'), status);
-  await writeEnc(resolve(SITE_DIR, 'r', dir, 'profile.json'), buildProfile(history, now));
-  index.push({ id: r.id, dir, title: r.title, mode: r.mode, from: r.from, to: r.to, segments: raw.length, createdAt: r.createdAt || null });
+  await writeEnc(resolve(SITE_DIR, 'r', dir, 'profile.json'), { variants: profiles });
+  index.push({ id: r.id, dir, title: r.title, mode: r.mode, from: r.from, to: r.to, segments: segCount, createdAt: r.createdAt || null });
 }
 
 await writeEnc(resolve(SITE_DIR, 'routes.json'), { generatedAt: new Date(now).toISOString(), routes: index });
 await writeEnc(resolve(SITE_DIR, 'check.json'), 'filecheck');
-// Geen routenamen of trajecten in de log: die is openbaar.
-console.log(`NDW publicatie ${publishedAt}, ${routes.length} routes bijgewerkt`);
+// Geen routenamen, plaatsen of werkzaamheden in de log: die is openbaar.
+console.log(`NDW publicatie ${publishedAt}, ${routes.length} routes bijgewerkt, ${works.length} situaties in het gebied, ${matchedWorks} op de routes`);
