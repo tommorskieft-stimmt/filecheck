@@ -1275,7 +1275,8 @@ function googleMapsUrl(m, pl) {
 }
 // De volledige lijn van A naar B via de gemeten stukken, berekend door OSRM en bewaard op dit toestel.
 async function fullLine(m, pl) {
-  if (m.base && m.base.length > 1 && !pl) return m.base;
+  // De lijn van de gekozen weg komt altijd uit de meting zelf; alleen oude gegevens zonder lijn rekenen we na.
+  if (m.base && m.base.length > 1) return m.base;
   const start = pl && pl.from ? [pl.from.lat, pl.from.lon] : m.origin;
   const end = pl && pl.to ? [pl.to.lat, pl.to.lon] : m.end;
   if (!start || !end) return null;
