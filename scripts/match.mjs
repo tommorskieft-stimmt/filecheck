@@ -85,23 +85,31 @@ export function matchRoute(sites, routeLatLon, { tolerance = 25, minShare = 0.85
     found.push({ id: site.id, label: prettyName(site.name), length: Math.round(site.length || span), start: Math.round(start), end: Math.round(end) });
   }
 
-  // Overlappende trajecten weghalen: liefst de langste houden.
-  found.sort((a, b) => b.end - b.start - (a.end - a.start));
+  // Overlappende trajecten weghalen. Lange lusmetingen van RWS (MONIBAS) geven vaak geen reistijd,
+  // dus die komen pas na de rest; verder liefst de langste houden.
+  const lus = (f) => /_MONIBAS_/.test(f.id);
+  found.sort((a, b) => lus(a) - lus(b) || b.end - b.start - (a.end - a.start));
   const chosen = [];
   for (const f of found) {
-    const overlap = chosen.some((c) => Math.min(c.end, f.end) - Math.max(c.start, f.start) > 0.3 * (f.end - f.start));
-    if (!overlap) chosen.push(f);
+    const shared = chosen.reduce((sum, c) => sum + Math.max(0, Math.min(c.end, f.end) - Math.max(c.start, f.start)), 0);
+    if (shared <= 0.3 * (f.end - f.start)) chosen.push(f);
   }
   return chosen.sort((a, b) => a.start - b.start);
 }
 
 // "Hoofdstraat_Kerkweg_Dorpsstraat" wordt "Hoofdstraat, Kerkweg tot Dorpsstraat".
 // Geen streepjes in de labels: die worden "tot" of een spatie.
+// Een lege naam betekent: NDW geeft geen bruikbare naam, zoek de straat er zelf bij.
 export function prettyName(name) {
+  // Lusmeting van RWS: "0351hrl0664ra0" is A35, km 66,4
+  const lus = name.match(/^(\d{3})\d[a-z]{3}(\d{4})[a-z]/i);
+  if (lus) return `A${Number(lus[1])}, km ${(Number(lus[2]) / 10).toFixed(1).replace('.', ',')}`;
   const title = (w) => (w === w.toUpperCase() && /[A-Z]{3}/.test(w) ? w.charAt(0) + w.slice(1).toLowerCase() : w);
   const tidy = (w) => title(w.replace(/\d+$/, '').replace(/-/g, ' ').trim()).replace(/\s+/g, ' ');
   const rws = name.match(/^([AN]\d+)_[A-Z]+_van_(\d+)_tot_(\d+)/);
   if (rws) return `${rws[1]}, km ${(rws[2] / 1000).toFixed(1).replace('.', ',')} tot ${(rws[3] / 1000).toFixed(1).replace('.', ',')}`;
+  // Codes zoals "RWS004932 S10 Rood" (verkeerslichten) zeggen niets
+  if (/^RWS\d{4,}/i.test(name) || !/[A-Za-z]{4,}/.test(name.replace(/rood|groen|links|rechts|rijstrook/gi, ''))) return '';
   if (/\|/.test(name)) return name.split('|').pop().replace(/\s+-\s+/g, ' tot ').replace(/\s+/g, ' ').trim();
   const parts = name.split('_').filter((p) => p && !/^Doorgaand$/i.test(p) && !/^\d+$/.test(p));
   const clean = parts.map((p) => tidy(p.replace(/([a-z])([A-Z])/g, '$1 $2')));

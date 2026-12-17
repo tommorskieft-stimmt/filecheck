@@ -211,6 +211,38 @@ function planRoute(r, sites) {
   };
 }
 
+// Trajecten waar NDW geen bruikbare naam voor geeft, krijgen de straatnaam op het midden van het vak.
+// PDOK zoekt die op; de uitkomsten bewaren we versleuteld, zodat we het maar één keer vragen.
+async function nameSegments(list) {
+  const file = resolve(DATA_DIR, 'labels.enc');
+  let cache = {};
+  try { cache = JSON.parse((await readEnc(file)) || '{}'); } catch {}
+  let changed = false;
+  for (const r of list) {
+    for (const seg of r.segments) {
+      if (seg.label) continue;
+      if (!(seg.id in cache)) {
+        const pts = sitePath.get(seg.id) || [];
+        const [lat, lon] = pts[Math.floor(pts.length / 2)] || [];
+        cache[seg.id] = lat ? await streetAt(lat, lon) : '';
+        changed = true;
+      }
+      seg.label = cache[seg.id] || 'Wegvak zonder naam';
+    }
+  }
+  if (changed) await writeEnc(file, cache);
+}
+async function streetAt(lat, lon) {
+  try {
+    const url = `https://api.pdok.nl/bzk/locatieserver/search/v3_1/reverse?lat=${lat}&lon=${lon}&type=adres&rows=1&fl=straatnaam`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    const j = await res.json();
+    return (j.response && j.response.docs[0] && j.response.docs[0].straatnaam) || '';
+  } catch {
+    return '';
+  }
+}
+
 // ---------- hoofdprogramma ----------
 
 const now = Date.now();
@@ -221,6 +253,7 @@ const publishedAt = (xml.match(/<com:publicationTime>([^<]+)<\/com:publicationTi
 const sites = parseSites(xml);
 const sitePath = new Map(sites.map((x) => [x.id, x.points]));
 const routes = (await loadRoutes()).map((r) => planRoute(r, sites));
+await nameSegments(routes);
 
 // Kaartgegevens: de hele routelijn plus per traject de lijn en hoe druk het is (huidige / normale reistijd).
 function mapData(r, raw) {

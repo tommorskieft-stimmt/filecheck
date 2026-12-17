@@ -1072,8 +1072,10 @@ function drawSegments(s, a) {
   setText($('segCount'), `${s.totals.segments} wegvakken`);
   const max = Math.max(...s.segments.filter((x) => x.ok).map((x) => x.normalSpeed), 80);
   const words = { orange: 'Langzaam', red: 'Erg langzaam' };
-  setHTML($('segments'), s.segments.map((x) => {
-    if (!x.ok) return `<li class="seg"><span class="name">${esc(x.label)}</span><span class="val" style="color:var(--ink-4)">?</span><span class="bar"></span><span class="seg-note">Geen meting</span></li>`;
+  // Wegvakken zonder meting tonen we niet als eigen regel, alleen hoeveel het er zijn.
+  const missing = s.segments.filter((x) => !x.ok).length;
+  const note = missing ? `<li class="seg"><span class="seg-note">${missing === 1 ? '1 wegvak geeft' : `${missing} wegvakken geven`} nu geen meting.</span></li>` : '';
+  setHTML($('segments'), s.segments.filter((x) => x.ok).map((x) => {
     const ratio = x.current / x.normal;
     const tone = !a.live ? 'grey' : ratio < 1.25 ? 'green' : ratio < 2 ? 'orange' : 'red';
     const slow = !!words[tone];
@@ -1085,7 +1087,7 @@ function drawSegments(s, a) {
       <span class="bar" aria-hidden="true"><i style="width:${Math.min(100, (x.speed / max) * 100).toFixed(1)}%;background:${fill}"></i><b style="left:${Math.min(100, (x.normalSpeed / max) * 100).toFixed(1)}%"></b></span>
       ${slow ? `<span class="seg-note"><strong style="color:${ink}">${words[tone]}</strong>, normaal ${x.normalSpeed}</span>` : `<span class="sr">normaal ${x.normalSpeed} km/u</span>`}
     </li>`;
-  }).join(''));
+  }).join('') + note);
 }
 
 // ---------- kaart (OpenStreetMap via Leaflet, pas geladen als hij nodig is) ----------
