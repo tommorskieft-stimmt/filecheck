@@ -1744,9 +1744,15 @@ function renderToday() {
   const ageMin = Math.round(a.age);
   const mAt = new Date(s.measuredAt);
   const when = ymd(mAt) === ymd(now) ? fmtTime(mAt) : `${fmtDay(mAt)} ${fmtTime(mAt)}`;
+  // buiten de meettijden (werkdagen 5:00 tot 20:00) is een oude meting normaal, geen storing
+  const lt = local(now);
+  const quiet = lt.weekday > 5 || lt.minute < 5 * 60 || lt.minute >= 20 * 60 + 5;
+  const resume = lt.weekday <= 5 && lt.minute < 5 * 60 ? '05:00' : `${dayName(nextWorkday(now), now).toLowerCase()} 05:00`;
   if (offline) setText($('age'), `Geen verbinding, laatste meting ${when}`);
+  else if (quiet && !a.live) setText($('age'), `Laatste meting ${when}, weer vanaf ${resume}`);
   else if (!fetching) setText($('age'), `Meting ${when}` + (ymd(mAt) !== ymd(now) ? '' : ageMin >= 90 ? `, ${Math.round(ageMin / 60)} uur oud` : ageMin >= 1 ? `, ${ageMin} min oud` : ''));
-  $('age').classList.toggle('stale', !a.live && !a.noSegments);
+  $('age').classList.toggle('stale', !a.live && !a.noSegments && !quiet);
+  if (quiet && !a.live && !a.noSegments) setText($('level'), 'Geen metingen nu');
 }
 
 function showEmpty(empty) {
