@@ -145,15 +145,17 @@ async function readHistory(file) {
     const text = await readEnc(file);
     if (!text) return [];
     return text.trim().split('\n').slice(1).filter(Boolean).map((l) => {
-      const [t, delay, current, measured] = l.split(',');
-      return { t, delay: Number(delay), current: Number(current), measured: Number(measured) };
+      const [t, delay, current, measured, rain] = l.split(',');
+      return { t, delay: Number(delay), current: Number(current), measured: Number(measured), rain: rain === undefined || rain === '' ? null : Number(rain) };
     }).filter((r) => r.t && Number.isFinite(r.delay));
   } catch {
     return [];
   }
 }
 
-const historyText = (rows) => 'measuredAt,delaySec,currentSec,measuredSegments\n' + rows.map((r) => [r.t, r.delay, r.current, r.measured].join(',')).join('\n') + '\n';
+const historyText = (rows) => 'measuredAt,delaySec,currentSec,measuredSegments,rainMm\n' + rows.map((r) => [r.t, r.delay, r.current, r.measured, r.rain ?? ''].join(',')).join('\n') + '\n';
+const WET_MM = 0.2;   // vanaf zoveel neerslag (mm in het afgelopen kwartier/uur) noemen we het nat
+const isWet = (r) => r.rain != null && r.rain >= WET_MM;
 
 function quantile(sorted, q) {
   if (!sorted.length) return null;
@@ -167,8 +169,9 @@ function buildProfile(rows, now) {
   const since = now - PROFILE_DAYS * 86400000;
   const buckets = {};
   const days = new Set();
+  // Het patroon gaat over droge dagen; wat regen doet, rekenen we hieronder apart uit.
   for (const r of rows) {
-    if (new Date(r.t) < since) continue;
+    if (new Date(r.t) < since || isWet(r)) continue;
     const l = local(r.t);
     if (l.weekday > 5 || l.minute < PROFILE_FROM || l.minute >= PROFILE_TO) continue;
     days.add(l.day);
@@ -183,7 +186,30 @@ function buildProfile(rows, now) {
       profile[k][slot] = { n: s.length, median: Math.round(quantile(s, 0.5)), p80: Math.round(quantile(s, 0.8)) };
     }
   }
-  return { generatedAt: new Date(now).toISOString(), slotMinutes: SLOT_MIN, days: days.size, profile };
+  // Regenfactor: hoeveel meer vertraging deze weg heeft als het regent, vergeleken met een droge dag op hetzelfde moment.
+  const samples = [];
+  for (const r of rows) {
+    if (new Date(r.t) < since || !isWet(r)) continue;
+    const l = local(r.t);
+    if (l.weekday > 5 || l.minute < PROFILE_FROM || l.minute >= PROFILE_TO) continue;
+    const slot = Math.floor(l.minute / SLOT_MIN) * SLOT_MIN;
+    const dry = [profile[String(l.weekday)], profile.all].map((p) => p && p[slot]).find((v) => v && v.n >= 2);
+    if (dry) samples.push((r.delay + 60) / (dry.median + 60));   // +60 s zodat een rustig moment geen rare verhouding geeft
+  }
+  const factor = samples.length ? Math.min(3, Math.max(0.8, quantile(samples.sort((a, b) => a - b), 0.5))) : null;
+  return { generatedAt: new Date(now).toISOString(), slotMinutes: SLOT_MIN, days: days.size, profile, rain: { factor, n: samples.length } };
+}
+
+// Neerslag op een plek op dit moment (KNMI model via Open-Meteo, gratis en zonder sleutel).
+async function rainNow([lat, lon]) {
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&current=precipitation&models=knmi_seamless&timezone=Europe%2FAmsterdam`;
+    const j = await fetch(url, { signal: AbortSignal.timeout(10000) }).then((r) => r.json());
+    const v = j.current && j.current.precipitation;
+    return Number.isFinite(v) ? v : null;
+  } catch {
+    return null;
+  }
 }
 
 // ---------- routes ----------
@@ -361,6 +387,9 @@ for (const { r, variants } of planned) {
   let measuredAt = null;
   let segCount = 0;
 
+  // het weer op het midden van de route, één keer per route
+  const mid = variants[0].geometry[Math.floor(variants[0].geometry.length / 2)];
+  const rain = await rainNow(mid);
   for (const v of variants) {
     const raw = v.segments.map((seg) => readSegment(xml, tableEnd, seg));
     const segments = mergeHighway(raw).map(finishSegment);
@@ -379,7 +408,7 @@ for (const { r, variants } of planned) {
     let history = await readHistory(historyFile);
     const t = vAt || publishedAt;
     if (raw.length && measured.length >= raw.length / 2 && t && !history.some((h) => h.t === t)) {
-      history.push({ t, delay: round(delaySec), current: round(baseSec + delaySec), measured: measured.length });
+      history.push({ t, delay: round(delaySec), current: round(baseSec + delaySec), measured: measured.length, rain });
     }
     history = history.filter((h) => now - new Date(h.t) < KEEP_DAYS * 86400000).sort((a, b) => (a.t < b.t ? -1 : 1));
     if (raw.length) await writeEnc(historyFile, historyText(history));

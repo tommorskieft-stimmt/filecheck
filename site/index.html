@@ -185,6 +185,12 @@
   .var[aria-pressed="true"] { background: var(--side); }
   .var[aria-pressed="true"]::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--tone); }
   .var.closed .t { color: var(--red-ink); }
+  .wx { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .wx li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .wx li span:first-child { color: var(--muted); }
+  .wx li b { font-weight: 500; text-align: right; }
+  .wx li b.wet { color: var(--orange-ink); }
+  .wx-note { margin: 12px 0 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
   .works { list-style: none; margin: 0; padding: 0; }
   .work { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 2px 12px; padding: 12px 0; border-top: 1px solid var(--line-2); }
   .work:first-child { border-top: 0; padding-top: 4px; }
@@ -315,6 +321,12 @@
       <div class="stat"><dt>Vertraging</dt><dd id="delay">&nbsp;</dd></div>
       <div class="stat"><dt>Aankomst</dt><dd id="arrive">&nbsp;</dd></div>
     </dl>
+  </section>
+
+ <section class="card card-pad" id="weatherCard" aria-labelledby="weatherTitle" hidden data-needs-route>
+    <div class="head-row"><h2 class="lbl" id="weatherTitle">Weer</h2><small>KNMI via Open-Meteo</small></div>
+    <ul class="wx" id="wx"></ul>
+    <p class="wx-note" id="wxNote" hidden></p>
   </section>
 
   <section class="card opts-card" id="varCard" aria-labelledby="varTitle" hidden data-needs-route>
@@ -588,16 +600,56 @@ function typicalDelay(profile, when, field = 'median') {
   return null;
 }
 
+// ---------- weer ----------
+
+// Verwachting per uur van het KNMI model (via Open-Meteo, gratis en zonder sleutel), per plek een kwartier bewaard.
+const WET_MM = 0.3;           // vanaf zoveel mm per uur rekenen we met regen
+const RAIN_GUESS = 1.3;       // schatting zolang de app de regen op jouw weg nog niet heeft geleerd
+const RAIN_MIN_SAMPLES = 8;   // zoveel natte metingen voordat we de geleerde factor vertrouwen
+const weather = {};           // "lat,lon" -> { at, hours: { "yyyy-mm-ddTHH": { mm, temp, code } }, now }
+const wxKey = (s) => { const b = s.map && s.map.base; if (!b || !b.length) return null; const [la, lo] = b[Math.floor(b.length / 2)]; return `${la.toFixed(2)},${lo.toFixed(2)}`; };
+async function loadWeather(s) {
+  const k = wxKey(s);
+  if (!k || (weather[k] && Date.now() - weather[k].at < 15 * 60000)) return;
+  const [lat, lon] = k.split(',');
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation,weather_code&hourly=temperature_2m,precipitation,weather_code&models=knmi_seamless&timezone=Europe%2FAmsterdam&forecast_days=4`;
+    const j = await fetch(url).then((r) => r.json());
+    const hours = {};
+    (j.hourly.time || []).forEach((t, i) => { hours[t.slice(0, 13)] = { mm: j.hourly.precipitation[i], temp: j.hourly.temperature_2m[i], code: j.hourly.weather_code[i] }; });
+    weather[k] = { at: Date.now(), hours, now: j.current ? { mm: j.current.precipitation, temp: j.current.temperature_2m, code: j.current.weather_code } : null };
+  } catch {}
+}
+const hourKey = (t) => `${ymd(t)}T${String(Math.floor(local(t).minute / 60)).padStart(2, '0')}`;
+function wxAt(s, t) { const w = weather[wxKey(s)]; return w ? w.hours[hourKey(t)] || null : null; }
+const isWetAt = (s, t) => { const h = wxAt(s, t); return !!h && h.mm >= WET_MM; };
+function rainFactor(profile) {
+  const r = profile && profile.rain;
+  return r && r.factor && r.n >= RAIN_MIN_SAMPLES ? { f: r.factor, learned: true, n: r.n } : { f: RAIN_GUESS, learned: false, n: (r && r.n) || 0 };
+}
+function wxText(h) {
+  if (!h) return '';
+  const c = h.code;
+  const what = c >= 95 ? 'onweer' : c >= 85 ? 'sneeuwbuien' : c >= 80 ? 'buien' : c >= 71 && c <= 77 ? 'sneeuw' : c >= 61 && c <= 67 ? 'regen'
+    : c >= 51 && c <= 57 ? 'motregen' : c === 45 || c === 48 ? 'mist' : c >= 2 ? 'bewolkt' : 'helder';
+  return `${Math.round(h.temp)} graden, ${what}${h.mm >= 0.1 ? `, ${String(Math.round(h.mm * 10) / 10).replace('.', ',')} mm` : ''}`;
+}
+
 // Verwachte vertraging (seconden) als je op "pass" bij het knelpunt bent.
 // Dichtbij telt de live meting, verder vooruit het patroon.
 function predictDelay(s, profile, pass, now, live) {
-  const typical = typicalDelay(profile, pass);
+  // Regen: het droge patroon vermenigvuldigen met wat regen op deze weg doet. De live meting heeft het al in zich.
+  const rf = rainFactor(profile).f;
+  const fPass = isWetAt(s, pass) ? rf : 1, fNow = isWetAt(s, new Date(s.measuredAt)) ? rf : 1;
+  const typicalDry = typicalDelay(profile, pass);
+  const typical = typicalDry == null ? null : typicalDry * fPass;
   if (!live) return { delay: typical ?? 0, source: typical == null ? 'none' : 'pattern' };
   const lead = (pass - new Date(s.measuredAt)) / 60000;
   const w = clamp(1 - lead / LIVE_HORIZON, 0, 1);
   const liveDelay = s.totals.delaySec;
   if (typical == null) return { delay: liveDelay * w, source: 'live' };
-  const typicalNow = typicalDelay(profile, new Date(s.measuredAt)) ?? typical;
+  const typicalNowDry = typicalDelay(profile, new Date(s.measuredAt));
+  const typicalNow = typicalNowDry == null ? typical : typicalNowDry * fNow;
   // afwijking van vandaag ten opzichte van normaal, die langzaam uitdooft
   return { delay: Math.max(0, typical + (liveDelay - typicalNow) * w), source: 'both' };
 }
@@ -1204,6 +1256,9 @@ async function load(force = false) {
     await loadRoute(routeId);
     offline = false;
     renderToday();
+    // het weer apart laden: de app werkt ook als Open-Meteo even niet bereikbaar is
+    const views = viewsOf(cache[routeId].s);
+    Promise.all(views.map(loadWeather)).then(() => renderToday());
     requestFresh(force);
     if (tab === 'routes') loadAllRoutes();
     if (tab === 'instellingen') drawSettings();
@@ -1354,6 +1409,26 @@ function worksAlert(an, now) {
   }
   const elsewhere = an.results.map((x) => [x.view, closedNow(x.view)]).find(([, w]) => w);
   return elsewhere ? `${cap1(elsewhere[0].name)} is nu dicht (${workTitle(elsewhere[1])}), daarom rij je ${an.sel.view.name}.` : '';
+}
+
+function drawWeather(an, now) {
+  const s = an.sel.view, a = an.sel.a;
+  const w = weather[wxKey(s)];
+  $('weatherCard').hidden = !w;
+  if (!w) return;
+  const atDep = a.best.d, depHour = wxAt(s, atDep);
+  const rows = [['Nu', w.now ? wxText(w.now) : '', w.now && w.now.mm >= WET_MM]];
+  if (depHour && !a.best.isNow) rows.push([`${a.plan.today ? 'Vertrek' : dayName(a.plan.day, now)} ${fmtTime(atDep)}`, wxText(depHour), depHour.mm >= WET_MM]);
+  setHTML($('wx'), rows.filter((r) => r[1]).map(([k, v, wet]) => `<li><span>${esc(k)}</span><b class="${wet ? 'wet' : ''}">${esc(v)}</b></li>`).join(''));
+  const wetTrip = isWetAt(s, addMin(atDep, 5));
+  const rf = rainFactor(an.sel.profile);
+  $('wxNote').hidden = !wetTrip;
+  if (wetTrip) {
+    const pct = Math.round((rf.f - 1) * 100);
+    setText($('wxNote'), a.hasPattern
+      ? `Regen tijdens je rit: de app rekent met ${pct > 0 ? pct + '% meer' : 'evenveel'} vertraging dan op een droge dag. ${rf.learned ? `Geleerd van ${rf.n} natte metingen op jouw weg.` : 'Dat is een voorzichtige schatting; na een paar regendagen leert de app het van jouw weg.'}`
+      : 'Regen tijdens je rit: bij regen ontstaan files sneller. De app heeft nog geen patroon voor dit moment, houd een paar minuten extra aan.');
+  }
 }
 
 function drawVariants(an, now) {
@@ -1592,6 +1667,7 @@ function renderToday() {
   $('segCard').hidden = a.noSegments;
   drawOptions(a, s, now);
   if (!a.noSegments) drawSegments(s, a);
+  drawWeather(an, now);
   drawVariants(an, now);
   drawWorks(s, now);
   drawSpark(s, p, now, a.trend);
