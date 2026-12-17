@@ -134,6 +134,7 @@
   .opts { list-style: none; margin: 0; padding: 0; font-variant-numeric: tabular-nums; }
   .opt { min-height: 44px; font-size: 15px; border-top: 1px solid var(--line-2); position: relative; }
   .opt .t { font-weight: 500; line-height: 1.15; }
+  .opt .t small.rain { color: var(--orange-ink); }
   .opt .t small { display: block; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .08em; color: var(--tone-ink); margin-top: 2px; }
   .opt .b { height: 8px; border-radius: 4px; background: var(--line-2); overflow: hidden; }
   .opt .b i { display: block; height: 100%; border-radius: 4px; background: var(--ink-4); }
@@ -185,6 +186,9 @@
   .var[aria-pressed="true"] { background: var(--side); }
   .var[aria-pressed="true"]::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--tone); }
   .var.closed .t { color: var(--red-ink); }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .wx-chip { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 999px; margin: 0; font-size: 13px; font-weight: 500; white-space: nowrap; background: var(--side); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .wx-chip.wet { color: var(--orange-ink); }
   .wx { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
   .wx li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; font-size: 15px; font-variant-numeric: tabular-nums; }
   .wx li span:first-child { color: var(--muted); }
@@ -306,7 +310,7 @@
   </section>
 
   <section class="hero" aria-labelledby="advice" id="heroBox" data-needs-route>
-    <p class="badge" id="level">Laden</p>
+    <div class="badges"><p class="badge" id="level">Laden</p><p class="wx-chip" id="wxChip" hidden></p></div>
     <div aria-live="polite" aria-atomic="true">
       <h2 class="advice" id="advice">Even kijken hoe het ervoor staat</h2>
       <p class="sub" id="sub"></p>
@@ -612,13 +616,26 @@ async function loadWeather(s) {
   const k = wxKey(s);
   if (!k || (weather[k] && Date.now() - weather[k].at < 15 * 60000)) return;
   const [lat, lon] = k.split(',');
-  try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation,weather_code&hourly=temperature_2m,precipitation,weather_code&models=knmi_seamless&timezone=Europe%2FAmsterdam&forecast_days=4`;
-    const j = await fetch(url).then((r) => r.json());
+  const base = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation,weather_code&hourly=temperature_2m,precipitation,weather_code&timezone=Europe%2FAmsterdam&forecast_days=4`;
+  // eerst het KNMI model; lukt dat niet, dan het standaardmodel van Open-Meteo
+  for (const url of [base + '&models=knmi_seamless', base]) {
+    try {
+      const j = await fetch(url).then((r) => r.json());
+      if (!j.hourly || !Array.isArray(j.hourly.time)) throw new Error(j.reason || 'geen weer');
+      parseWeather(k, j);
+      return;
+    } catch {}
+  }
+  if (!weather[k]) weather[k] = { at: Date.now() - 14 * 60000, failed: true, hours: {}, now: null };
+}
+function parseWeather(k, j) {
+  {
     const hours = {};
     (j.hourly.time || []).forEach((t, i) => { hours[t.slice(0, 13)] = { mm: j.hourly.precipitation[i], temp: j.hourly.temperature_2m[i], code: j.hourly.weather_code[i] }; });
-    weather[k] = { at: Date.now(), hours, now: j.current ? { mm: j.current.precipitation, temp: j.current.temperature_2m, code: j.current.weather_code } : null };
-  } catch {}
+    // ontbrekende waarden (het KNMI model rekent maar 2,5 dag vooruit) overslaan
+    for (const [t, h] of Object.entries(hours)) if (h.mm == null && h.temp == null) delete hours[t];
+    weather[k] = { at: Date.now(), hours, now: j.current ? { mm: j.current.precipitation ?? 0, temp: j.current.temperature_2m, code: j.current.weather_code } : null };
+  }
 }
 const hourKey = (t) => `${ymd(t)}T${String(Math.floor(local(t).minute / 60)).padStart(2, '0')}`;
 function wxAt(s, t) { const w = weather[wxKey(s)]; return w ? w.hours[hourKey(t)] || null : null; }
@@ -628,7 +645,7 @@ function rainFactor(profile) {
   return r && r.factor && r.n >= RAIN_MIN_SAMPLES ? { f: r.factor, learned: true, n: r.n } : { f: RAIN_GUESS, learned: false, n: (r && r.n) || 0 };
 }
 function wxText(h) {
-  if (!h) return '';
+  if (!h || h.temp == null) return '';
   const c = h.code;
   const what = c >= 95 ? 'onweer' : c >= 85 ? 'sneeuwbuien' : c >= 80 ? 'buien' : c >= 71 && c <= 77 ? 'sneeuw' : c >= 61 && c <= 67 ? 'regen'
     : c >= 51 && c <= 57 ? 'motregen' : c === 45 || c === 48 ? 'mist' : c >= 2 ? 'bewolkt' : 'helder';
@@ -1337,7 +1354,7 @@ function drawOptions(a, s, now) {
       const isBest = o === a.best;
       return `<li class="opt${isBest ? ' best' : ''}">
         <span class="sr">Vertrek ${o.isNow ? 'nu' : 'om ' + fmtTime(o.d)}, ${o.blocked ? 'weg dicht' : o.tripR + ' minuten'}, aankomst ${fmtTime(o.arrive)}${isBest ? ', advies' : ''}</span>
-        <span class="t" aria-hidden="true">${o.isNow ? 'Nu' : fmtTime(o.d)}${isBest ? '<small>Advies</small>' : ''}</span>
+        <span class="t" aria-hidden="true">${o.isNow ? 'Nu' : fmtTime(o.d)}${isBest ? '<small>Advies</small>' : isWetAt(s, o.d) ? '<small class="rain">Regen</small>' : ''}</span>
         <span class="b" aria-hidden="true"><i style="width:${((o.trip / max) * 100).toFixed(0)}%"></i></span>
         <span class="trip" aria-hidden="true">${o.blocked ? 'Dicht' : `${o.tripR} min`}</span>
         <span class="arr" aria-hidden="true">${fmtTime(o.arrive)}</span>
@@ -1363,7 +1380,7 @@ function drawOptions(a, s, now) {
     const sr = `Vertrek ${o.isNow ? 'nu' : 'om ' + fmtTime(o.d)}, ${o.blocked ? 'weg dicht' : o.tripR + ' minuten'}, aankomst ${fmtTime(o.arrive)}${isBest ? ', advies' : ''}${out ? ', buiten je tijden' : ''}`;
     return `${sep}<li class="opt${isBest ? ' best' : ''}${out ? ' out' : ''}">
       <span class="sr">${sr}</span>
-      <span class="t" aria-hidden="true">${label}${isBest ? '<small>Advies</small>' : ''}</span>
+      <span class="t" aria-hidden="true">${label}${isBest ? '<small>Advies</small>' : isWetAt(s, o.d) ? '<small class="rain">Regen</small>' : ''}</span>
       <span class="b" aria-hidden="true"><i style="width:${((o.trip / max) * 100).toFixed(0)}%"></i></span>
       <span class="trip" aria-hidden="true">${o.blocked ? 'Dicht' : `${o.tripR} min`}</span>
       <span class="arr" aria-hidden="true">${fmtTime(o.arrive)}</span>
@@ -1441,8 +1458,15 @@ function worksAlert(an, now) {
 function drawWeather(an, now) {
   const s = an.sel.view, a = an.sel.a;
   const w = weather[wxKey(s)];
-  $('weatherCard').hidden = !w;
-  if (!w) return;
+  $('weatherCard').hidden = false;
+  setText($('wxChip'), w && w.now && w.now.temp != null ? `${Math.round(w.now.temp)}°, ${wxText(w.now).split(', ')[1]}` : '');
+  $('wxChip').hidden = !(w && w.now && w.now.temp != null);
+  $('wxChip').classList.toggle('wet', !!(w && w.now && w.now.mm >= WET_MM));
+  if (!w || w.failed) {
+    setHTML($('wx'), `<li><span>${w ? 'Het weer kon niet worden geladen, de app probeert het zo opnieuw.' : 'Weer laden...'}</span><b></b></li>`);
+    $('wxNote').hidden = true;
+    return;
+  }
   const atDep = a.best.d, depHour = wxAt(s, atDep);
   const rows = [['Nu', w.now ? wxText(w.now) : '', w.now && w.now.mm >= WET_MM]];
   if (depHour && !a.best.isNow) rows.push([`${a.plan.today ? 'Vertrek' : dayName(a.plan.day, now)} ${fmtTime(atDep)}`, wxText(depHour), depHour.mm >= WET_MM]);
