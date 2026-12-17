@@ -18,7 +18,7 @@ import { gunzipSync } from 'node:zlib';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSites, matchRoute, routeIndex } from './match.mjs';
-import { fetchVariants, fetchOwn } from './variants.mjs';
+import { fetchVariants } from './variants.mjs';
 import { WORK_URLS, parseWorks, matchWork } from './works.mjs';
 import { deriveKey, encrypt, decrypt, isEnvelope, dirFor } from './crypto.mjs';
 
@@ -214,14 +214,15 @@ async function loadVariants(routes) {
   for (const r of routes) {
     const from = r.geometry[0], to = r.geometry.at(-1);
     const vias = (r.vias || []).filter((v) => Number.isFinite(v.lat) && Number.isFinite(v.lon)).map((v) => [v.lat, v.lon]);
-    const sig = [from, ...vias, to].flat().map((n) => n.toFixed(4)).join(',');
+    const sig = 'v2:' + [from, ...vias, to].flat().map((n) => n.toFixed(4)).join(',') + ':' + (r.updatedAt || '');
     const c = cache[r.id];
     if (c && c.sig === sig && now - Date.parse(c.fetchedAt) < 7 * 86400000) { out[r.id] = c.variants; continue; }
+    // Jouw eigen route (met via-punten) is precies de lijn die de app heeft opgeslagen: die nemen we letterlijk over.
+    const own = vias.length ? { name: 'jouw route', own: true, geometry: r.geometry, durationSec: r.durationSec || Math.round(lineLength(r.geometry) / (40 / 3.6)), distanceM: r.distanceM || Math.round(lineLength(r.geometry)) } : null;
     try {
       let variants = await fetchVariants(from, to);
-      if (vias.length) {
-        // jouw route eerst; alternatieven die (bijna) hetzelfde zijn laten we weg
-        const own = await fetchOwn([from, ...vias, to]);
+      if (own) {
+        // alternatieven die (bijna) hetzelfde zijn als jouw route laten we weg
         const idx = routeIndex(own.geometry);
         const same = (v) => v.geometry.filter((p) => idx.locate(idx.proj(p)).d <= 40).length / v.geometry.length >= 0.85;
         variants = [own, ...variants.filter((v) => !same(v))].slice(0, 3);
@@ -232,7 +233,7 @@ async function loadVariants(routes) {
     } catch (e) {
       console.log('Routeplanner niet bereikbaar, vorige varianten gebruikt');
       const dist = r.distanceM || lineLength(r.geometry);
-      out[r.id] = c ? c.variants : [{ name: 'Snelste route', geometry: r.geometry, durationSec: r.durationSec || Math.round(dist / (50 / 3.6)), distanceM: Math.round(dist) }];
+      out[r.id] = own ? [own, ...((c && c.variants) || []).filter((v) => !v.own).slice(0, 2)] : c ? c.variants : [{ name: 'Snelste route', geometry: r.geometry, durationSec: r.durationSec || Math.round(dist / (50 / 3.6)), distanceM: Math.round(dist) }];
     }
   }
   for (const id of Object.keys(cache)) if (!routes.some((r) => r.id === id)) { delete cache[id]; changed = true; }
@@ -418,7 +419,7 @@ for (const { r, variants } of planned) {
     generatedAt: new Date(now).toISOString(),
     publishedAt,
     measuredAt: measuredAt || publishedAt,
-    route: { id: r.id, name: r.title, mode: r.mode, from: r.from, to: r.to, originName: r.fromName || null, destination: r.toName || null, vias: (r.vias || []).map((v) => v.name) },
+    route: { id: r.id, name: r.title, mode: r.mode, from: r.from, to: r.to, originName: r.fromName || null, destination: r.toName || null, vias: (r.vias || []).map(({ name, lat, lon }) => ({ name, lat, lon })) },
     variants: outVariants,
     works: [...usedWorks.values()],
   };

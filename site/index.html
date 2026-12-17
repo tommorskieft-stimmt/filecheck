@@ -465,7 +465,7 @@
     </div>
     <div class="field" id="viaField">
       <span class="flbl">Via</span>
-      <small class="via-help">Rij je net een andere weg? Voeg de straten toe waar je altijd langs rijdt. Dat wordt jouw route; de app vergelijkt hem met de andere wegen.</small>
+      <small class="via-help">Rij je net een andere weg? Voeg punten toe waar je altijd langs rijdt. Kies liefst een adres met huisnummer aan die weg: een hele straat kan op een andere plek uitkomen. Dat wordt jouw route.</small>
       <div class="via-row" id="rVia0Row" hidden>
         <div class="via-in"><input class="input" id="rVia0" placeholder="Straat of adres" autocomplete="off" aria-label="Via 1" aria-autocomplete="list" aria-controls="rVia0List">
           <button type="button" class="btn btn-text via-x" data-via-remove="0" aria-label="Via 1 weghalen"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
@@ -640,7 +640,10 @@ function dayName(day, now) {
 // een "view" met dezelfde vorm als vroeger één route had.
 function viewsOf(s) {
   if (!s.variants) return [{ ...s, key: '', name: '', baseMin: (s.route.otherMinutes || 0) + s.totals.normalSec / 60, works: [] }];
-  return s.variants.map((v) => ({
+  // Jouw eigen route: de routeplanner schat sluiproutes door woonwijken te traag in. Normaal rekenen we hem
+  // daarom even snel als de snelste andere weg; het verschil komt dan alleen uit de drukte van dat moment.
+  const fastestBase = Math.min(...s.variants.filter((v) => !v.own).map((v) => v.baseSec));
+  return s.variants.map((v) => ({ ...v, baseSec: v.own && Number.isFinite(fastestBase) ? Math.min(v.baseSec, fastestBase) : v.baseSec })).map((v) => ({
     ...s,
     key: v.key || v.name,
     name: v.name,
@@ -820,10 +823,20 @@ function analyse(c, now) {
   });
   // vergelijken in hele minuten, zoals ze op het scherm staan; bij gelijke tijd wint de eerste
   const score = (x) => x.a.best.tripR + (x.a.best.blocked ? 1000 : 0) + (x.a.best.late ? 100 : 0);
-  // jouw eigen route (met via-punten) houden we, tenzij een andere weg minstens 3 minuten sneller is of hij dicht is
-  const margin = (x) => (x.view.own && !x.a.best.blocked ? 3 : 0);
   let best = results[0];
-  for (const x of results.slice(1)) if (score(x) < score(best) - margin(best)) best = x;
+  const own = results.find((x) => x.view.own);
+  if (own && !own.a.best.blocked) {
+    // Jouw eigen route: de routeplanner kent jouw sluiproute niet goed, dus we vergelijken alleen de drukte.
+    // Een andere weg wint pas als hij door minder file minstens 3 minuten sneller is.
+    best = own;
+    for (const x of results) {
+      if (x === own || x.a.best.blocked) continue;
+      const extraBase = Math.max(0, own.view.baseMin - x.view.baseMin);
+      if (score(x) + extraBase < score(own) - 3) best = x;
+    }
+  } else {
+    for (const x of results.slice(1)) if (score(x) < score(best)) best = x;
+  }
   const id = c.s.route.id;
   const pin = pinned[id];
   let sel = best;
@@ -1472,12 +1485,24 @@ async function fullLine(m, pl) {
     return line;
   } catch { return null; }
 }
+// Het punt op een lijn op een afstand (meters) vanaf het begin.
+function pointAlong(line, dist) {
+  let done = 0;
+  for (let i = 1; i < line.length; i++) {
+    const [a, b] = line[i - 1], [c, d] = line[i];
+    const len = Math.hypot((d - b) * 111320 * Math.cos((a * Math.PI) / 180), (c - a) * 110540);
+    if (done + len >= dist) { const t = len ? (dist - done) / len : 0; return [a + (c - a) * t, b + (d - b) * t]; }
+    done += len;
+  }
+  return line.at(-1);
+}
+
 async function drawMap(s, a, others = []) {
   const m = s.map;
   $('mapCard').hidden = !m;
   if (!m) return;
   const pl = placesOf(routeId);
-  const vias = s.own && s.route.vias ? s.route.vias : [];
+  const vias = s.own && s.route.vias ? s.route.vias.map((v) => (typeof v === 'string' ? v : v.name)) : [];
   $('gmaps').href = googleMapsUrl(m, pl, vias);
   setText($('mapHint'), vias.length ? 'Google Maps rijdt via jouw via-punten (die staan er als tussenstop).'
     : 'Google kiest zelf een weg met eigen verkeersinformatie, dus de tijd kan iets afwijken.');
@@ -1523,14 +1548,17 @@ async function drawMap(s, a, others = []) {
   const startPt = route ? route[0] : m.origin, endPt = route ? route.at(-1) : m.end;
   if (startPt) L.circleMarker(startPt, { radius: 6, color: calm, weight: 3, fillColor: bg, fillOpacity: 1, interactive: false }).addTo(layer);
   if (endPt) L.circleMarker(endPt, { radius: 6, color: bg, weight: 2, fillColor: calm, fillOpacity: 1, interactive: false }).addTo(layer);
-  // werkzaamheden: rood als de weg dicht is, oranje bij hinder, grijs voor de rest; gepland is lichter
+  // werkzaamheden: een stip op de route waar het werk ligt (de lijnen van NDW zijn vaak grof en lopen dan dwars over de kaart)
   works.forEach((w) => {
     const [, tone] = KIND[w.kind] || KIND.works;
     const col = { red: '#e5102c', orange: '#e39a2d', grey: '#8f8f8f' }[tone];
     const faded = !activeAt(w, now);
-    (w.lines || []).forEach((ln) => L.polyline(ln, { color: col, weight: 4, opacity: faded ? 0.45 : 0.9, dashArray: faded ? '4 6' : null, interactive: false }).addTo(layer));
-    const at = (w.lines && w.lines[0] && w.lines[0][Math.floor(w.lines[0].length / 2)]) || (w.points && w.points[0]);
-    if (at) L.circleMarker(at, { radius: 6, color: bg, weight: 2, fillColor: col, fillOpacity: faded ? 0.5 : 1, interactive: false }).addTo(layer);
+    const at = route && Number.isFinite(w.along) ? pointAlong(route, w.along) : (w.points && w.points[0]);
+    if (at) L.circleMarker(at, { radius: 7, color: bg, weight: 2, fillColor: col, fillOpacity: faded ? 0.5 : 1, interactive: false }).addTo(layer);
+  });
+  // jouw via-punten als kleine open rondjes, zodat je ziet waar de route langs moet
+  if (s.own && Array.isArray(s.route.vias)) s.route.vias.filter((v) => v && Number.isFinite(v.lat)).forEach((v) => {
+    L.circleMarker([v.lat, v.lon], { radius: 5, color: calm, weight: 2, fillColor: bg, fillOpacity: 1, interactive: false }).addTo(layer);
   });
   if (mapLayer) mapLayer.remove();
   mapLayer = layer.addTo(mapObj);
@@ -1674,6 +1702,16 @@ function openRouteDialog(route = null) {
   setMsg('routeMsg', hasToken() ? '' : 'Om op te slaan is een GitHub token nodig. Dat stel je één keer in bij Instellingen.', !hasToken());
   $('routeDlg').showModal();
   if (!isEdit) setTimeout(() => $('rTitle').focus(), 50);
+  // De lijst in de app loopt een minuut achter na opslaan; de via-punten halen we daarom uit het routebestand zelf.
+  if (isEdit && hasToken()) {
+    readRoutesFile().then(({ data }) => {
+      const cur = (data.routes || []).find((x) => x.id === route.id);
+      if (!cur || editingRoute !== route || !$('routeDlg').open) return;
+      route.vias = cur.vias || [];
+      const typing = [0, 1, 2].some((n) => !$(`rVia${n}Row`).hidden && $('rVia' + n).value && !picked['via' + n]);
+      if (!typing) showVias(route.vias);
+    }).catch(() => {});
+  }
 }
 $('routeCancel').addEventListener('click', () => $('routeDlg').close());
 
@@ -1751,7 +1789,7 @@ $('routeForm').addEventListener('submit', async (e) => {
       await updateRoutesFile((d) => {
         d.routes = (d.routes || []).map((x) => (x.id === id ? { ...x, ...fields, ...(line || {}), updatedAt: new Date().toISOString() } : x));
       }, `Route aangepast: ${title}`);
-      applyLocal(id, fields);
+      applyLocal(id, { ...fields, ...(line ? { vias: line.vias || [] } : {}) });
     }
     if (picked.from && picked.to) savePlaces(id, picked.from, picked.to);
     mapKey = '';
