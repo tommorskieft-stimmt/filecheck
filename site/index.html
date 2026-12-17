@@ -760,8 +760,9 @@ function options(s, profile, now, live, plan) {
   const win = windowOf(s.route, plan.day);
   const list = [];
   let from, until;
-  // Vertrekmomenten rond je tijdvenster: bij aankomen vanaf anderhalf uur ervoor, bij vertrekken vanaf een kwartier ervoor.
-  const lead = addMin(win.from, win.mode === 'arrive' ? -90 : -15);
+  // Vertrekmomenten vanaf een uur voor je tijdvenster (bij aankomen: zo dat je een uur voor je venster binnen zou zijn).
+  const lead = addMin(win.from, win.mode === 'arrive' ? -60 - Math.round(s.baseMin) : -60);
+  lead.setMinutes(Math.floor(lead.getMinutes() / 5) * 5, 0, 0);
   if (plan.today) {
     list.push(optionAt(s, profile, now, now, live, win, true));
     const next = new Date(Math.ceil((now.getTime() + 60000) / 300000) * 300000);
@@ -832,10 +833,24 @@ function advise(s, profile, now) {
   let advice, sub;
   const minsToBest = (best.d - now) / 60000;
   if (!plan.today) {
-    advice = `${dayName(plan.day, now)}: vertrek om ${fmtTime(best.d)}`;
-    sub = `${cap(there(best.arrive))}, na ongeveer ${best.tripR} min onderweg.`
-      + (hasPattern ? ' Verwachting op basis van eerdere dagen.' : ' Nog geen patroon voor dat moment, dit is de normale reistijd.');
-  } else if (before) {
+    // Buiten je tijden: live vertrektijden van nu tot drie kwartier verder, en het advies voor de volgende keer op één regel.
+    const liveWin = { mode: 'depart', day: ymd(now), from: addMin(now, -1), to: addMin(now, 60), fromTxt: '', toTxt: '' };
+    const lopts = [nowOpt];
+    const first = new Date(Math.ceil((now.getTime() + 60000) / 300000) * 300000);
+    for (let d = first; d <= addMin(now, 45); d = addMin(d, 5)) lopts.push(optionAt(s, profile, d, now, live, liveWin));
+    const open = lopts.filter((o) => !o.blocked);
+    const pool = open.length ? open : lopts;
+    const fastest = pool.reduce((m, o) => (o.trip < m.trip ? o : m));
+    // alleen wachten als dat minstens twee minuten scheelt
+    const lbest = nowOpt.trip - fastest.trip >= 2 && !nowOpt.blocked ? fastest : nowOpt;
+    const next = { day: plan.day, best };
+    const nextTxt = `${dayName(plan.day, now)}: vertrek om ${fmtTime(best.d)}.`;
+    const lAdvice = lbest.isNow ? 'Vertrek nu' : `Vertrek om ${fmtTime(lbest.d)}`;
+    const lSub = `Buiten je tijden. Nu ${nowOpt.tripR} min onderweg` + (lbest.isNow ? '' : `, om ${fmtTime(lbest.d)} ${lbest.tripR} min`) + `. ${nextTxt}`;
+    return { lvl, trend, advice: lAdvice, sub: lSub, alt: '', opts: lopts, best: lbest, nowOpt, live, age, hasPattern, before: false, late: false, noSegments,
+      plan: { day: ymd(now), today: true, outside: true }, win: liveWin, next };
+  }
+  if (before) {
     advice = `Vertrek tussen ${win.fromTxt} en ${win.toTxt}`;
     sub = `Normaal ben je ${Math.round(s.baseMin)} min onderweg. Kijk vlak voor vertrek nog even, dan is er een voorspelling.`;
   } else if (late) {
@@ -1297,6 +1312,7 @@ function selectRoute(id) {
 // Korte zin onder het advies; de berekening zelf komt uit advise().
 function shortSub(a, s, now) {
   const win = a.win;
+  if (a.plan.outside) return `Aankomst rond ${fmtTime(a.best.arrive)}, ${a.best.tripR} min onderweg. ${dayName(a.next.day, now)}: vertrek om ${fmtTime(a.next.best.d)}.`;
   if (!a.plan.today) return `${win.mode === 'arrive' ? 'Binnen' : 'Aankomst'} rond ${fmtTime(a.best.arrive)}, ${a.best.tripR} min onderweg.`;
   if (a.before) return `Normaal ${Math.round(s.baseMin)} min onderweg.`;
   if (a.late) {
@@ -1313,13 +1329,24 @@ const rideText = (name) => (!name ? '' : /^via /.test(name) ? ` Rij ${name}.` : 
 
 function drawOptions(a, s, now) {
   const win = a.win;
-  setText($('optsNote'), a.plan.today ? '' : dayName(a.plan.day, now));
-  const inside = a.opts.filter((o) => !o.late && !o.early && !o.isNow);
-  // zeven rijen rond het advies, plus "Nu" en de eerste te late
-  const bi = inside.indexOf(a.best);
-  const size = inside.length <= 9 ? 9 : 7;
-  const lo = bi < 0 ? 0 : Math.max(0, Math.min(bi - 3, inside.length - size));
-  const rows = inside.slice(lo, lo + size);
+  setText($('optsNote'), a.plan.outside ? 'Nu, buiten je tijden' : a.plan.today ? '' : dayName(a.plan.day, now));
+  if (a.plan.outside) {
+    // gewoon alle momenten van nu tot drie kwartier verder
+    const max = Math.max(...a.opts.map((o) => o.trip));
+    setHTML($('opts'), a.opts.map((o) => {
+      const isBest = o === a.best;
+      return `<li class="opt${isBest ? ' best' : ''}">
+        <span class="sr">Vertrek ${o.isNow ? 'nu' : 'om ' + fmtTime(o.d)}, ${o.blocked ? 'weg dicht' : o.tripR + ' minuten'}, aankomst ${fmtTime(o.arrive)}${isBest ? ', advies' : ''}</span>
+        <span class="t" aria-hidden="true">${o.isNow ? 'Nu' : fmtTime(o.d)}${isBest ? '<small>Advies</small>' : ''}</span>
+        <span class="b" aria-hidden="true"><i style="width:${((o.trip / max) * 100).toFixed(0)}%"></i></span>
+        <span class="trip" aria-hidden="true">${o.blocked ? 'Dicht' : `${o.tripR} min`}</span>
+        <span class="arr" aria-hidden="true">${fmtTime(o.arrive)}</span>
+      </li>`;
+    }).join(''));
+    return;
+  }
+  // alle momenten vanaf een uur voor je venster tot het einde ervan (die van voor je venster in grijs), plus "Nu" en de eerste te late
+  const rows = a.opts.filter((o) => !o.late && !o.isNow);
   if (!rows.includes(a.best)) rows.push(a.best);
   if (a.plan.today && !rows.includes(a.opts[0])) rows.push(a.opts[0]);
   const outside = a.opts.find((o) => o.late && !o.isNow);
@@ -1712,7 +1739,8 @@ function routeSummary(r) {
   const now = nowDate();
   const { a } = analyse(c, now).sel;
   let txt;
-  if (!a.plan.today) txt = `${dayName(a.plan.day, now)} ${fmtTime(a.best.d)}`;
+  if (a.plan.outside) txt = `${dayName(a.next.day, now)} ${fmtTime(a.next.best.d)}`;
+  else if (!a.plan.today) txt = `${dayName(a.plan.day, now)} ${fmtTime(a.best.d)}`;
   else if (a.before) txt = `Vanaf ${a.win.fromTxt}`;
   else if (a.late || (a.best.d - now) / 60000 < 4) txt = 'Weg nu';
   else txt = `Weg om ${fmtTime(a.best.d)}`;
