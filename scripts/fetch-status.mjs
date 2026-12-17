@@ -190,8 +190,9 @@ function buildProfile(rows, now) {
 
 async function loadRoutes() {
   try {
-    const text = await readEnc(resolve(DATA_DIR, 'routes.json'));
-    const routes = text ? JSON.parse(text).routes || [] : [];
+    // versleuteld (normaal) of nog platte tekst van een oude versie
+    const raw = JSON.parse(await readFile(resolve(DATA_DIR, 'routes.json'), 'utf8'));
+    const routes = isEnvelope(raw) ? JSON.parse(await decrypt(key, raw)).routes || [] : raw.routes || [];
     return routes.filter((r) => r && r.id && Array.isArray(r.geometry) && r.geometry.length > 1);
   } catch (e) {
     if (e.code === 'ENOENT') return [];

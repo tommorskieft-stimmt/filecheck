@@ -668,20 +668,22 @@ function optionAt(s, profile, d, now, live, win, isNow = false) {
   const arrive = addMin(start, tripR);
   const late = win.mode === 'arrive' ? arrive > win.to : start > win.to;
   const early = win.mode === 'depart' && start < win.from;
-  return { d, isNow, trip, tripR, delay: p.delay, source: p.source, arrive, late, early, blocked: closedFor(s, d, arrive) };
+  return { d, isNow, trip, tripR, delay: p.delay + worksDelayMin(s, pass, new Date(s.measuredAt)) * 60, source: p.source, arrive, late, early, blocked: closedFor(s, d, arrive) };
 }
 
 function options(s, profile, now, live, plan) {
   const win = windowOf(s.route, plan.day);
   const list = [];
   let from, until;
+  // Vertrekmomenten rond je tijdvenster: bij aankomen vanaf anderhalf uur ervoor, bij vertrekken vanaf een kwartier ervoor.
+  const lead = addMin(win.from, win.mode === 'arrive' ? -90 : -15);
   if (plan.today) {
     list.push(optionAt(s, profile, now, now, live, win, true));
-    from = new Date(Math.ceil((now.getTime() + 60000) / 300000) * 300000);
-    // tot een kwartier na je tijdvenster vooruit rekenen (minstens 80 minuten, hooguit 6 uur)
-    until = new Date(Math.min(addMin(now, 360), Math.max(addMin(now, 80), addMin(win.to, 15))));
+    const next = new Date(Math.ceil((now.getTime() + 60000) / 300000) * 300000);
+    from = next > lead ? next : lead;
+    until = new Date(Math.max(addMin(next, 60), addMin(win.to, 15)));
   } else {
-    from = addMin(win.from, win.mode === 'arrive' ? -90 : -15);
+    from = lead;
     until = addMin(win.to, 15);
   }
   for (let d = from; d <= until; d = addMin(d, 5)) list.push(optionAt(s, profile, d, now, live && plan.today, win));
@@ -698,7 +700,8 @@ function pickBest(opts, win) {
     return { best: pool[0], late: true };
   }
   // kortste reistijd; bij aankomen ook niet veel te vroeg binnen. Alleen wachten als het minstens een halve minuut scheelt.
-  const score = (o) => o.trip + (win.mode === 'arrive' && o.arrive < addMin(win.from, -10) ? (addMin(win.from, -10) - o.arrive) / 60000 * 0.3 : 0);
+  // bij aankomen: liefst niet meer dan vijf minuten te vroeg binnen
+  const score = (o) => o.trip + (win.mode === 'arrive' && o.arrive < addMin(win.from, -5) ? (addMin(win.from, -5) - o.arrive) / 60000 * 0.3 : 0);
   const best = onTime.reduce((a, b) => (score(b) < score(a) - 0.5 ? b : a));
   return { best, late: false };
 }
@@ -785,9 +788,10 @@ function analyse(c, now) {
     const profile = profileOf(c.p, view);
     return { view, profile, a: advise(view, profile, now) };
   });
-  const score = (x) => x.a.best.trip + (x.a.best.blocked ? 1000 : 0) + (x.a.best.late ? 100 : 0);
+  // vergelijken in hele minuten, zoals ze op het scherm staan; bij gelijke tijd wint de eerste
+  const score = (x) => x.a.best.tripR + (x.a.best.blocked ? 1000 : 0) + (x.a.best.late ? 100 : 0);
   let best = results[0];
-  for (const x of results.slice(1)) if (score(x) < score(best) - 1) best = x;
+  for (const x of results.slice(1)) if (score(x) < score(best)) best = x;
   const id = c.s.route.id;
   const pin = pinned[id];
   let sel = best;
@@ -796,8 +800,7 @@ function analyse(c, now) {
   // alle wegen vergelijken op hetzelfde vertrekmoment: dat van het advies
   const T = sel.a.best.d;
   for (const x of results) x.atT = x.a.opts.find((o) => +o.d === +T) || x.a.best;
-  const open = results.filter((x) => !x.atT.blocked);
-  const fastest = (open.length ? open : results).reduce((m, x) => (x.atT.trip < m.atT.trip - 0.5 ? x : m));
+  const fastest = best;
   return { results, best, sel, fastest, T, isPinned: sel !== best };
 }
 
@@ -1113,7 +1116,7 @@ $('unlockForm').addEventListener('submit', async (e) => {
   }
 });
 
-let loading = false, loadAgain = false;
+let loading = false, loadAgain = false, offline = false;
 async function load(force = false) {
   if ($('unlockDlg').open) return;
   if (loading) { loadAgain = true; return; }
@@ -1125,13 +1128,14 @@ async function load(force = false) {
     showEmpty(!routeId);
     if (!routeId) return;
     await loadRoute(routeId);
+    offline = false;
     renderToday();
     requestFresh(force);
     if (tab === 'routes') loadAllRoutes();
     if (tab === 'instellingen') drawSettings();
   } catch (e) {
     if (e instanceof LockedError) openUnlock(e.message);
-    else if (cache[routeId]) { renderToday(); setText($('age'), 'Geen verbinding, dit is de laatste meting'); }
+    else if (cache[routeId]) { offline = true; renderToday(); }
     else showError();
   } finally {
     loading = false;
@@ -1184,8 +1188,9 @@ function drawOptions(a, s, now) {
   const inside = a.opts.filter((o) => !o.late && !o.early && !o.isNow);
   // zeven rijen rond het advies, plus "Nu" en de eerste te late
   const bi = inside.indexOf(a.best);
-  let lo = bi < 0 ? (win.mode === 'arrive' ? Math.max(0, inside.length - 7) : 0) : Math.max(0, Math.min(bi - 3, inside.length - 7));
-  const rows = inside.slice(lo, lo + 7);
+  const size = inside.length <= 9 ? 9 : 7;
+  const lo = bi < 0 ? 0 : Math.max(0, Math.min(bi - 3, inside.length - size));
+  const rows = inside.slice(lo, lo + size);
   if (!rows.includes(a.best)) rows.push(a.best);
   if (a.plan.today && !rows.includes(a.opts[0])) rows.push(a.opts[0]);
   const outside = a.opts.find((o) => o.late && !o.isNow);
@@ -1241,7 +1246,7 @@ const KIND = {
   closed: ['Afgesloten', 'red'], oneway: ['Eén richting dicht', 'orange'], lanes: ['Minder rijstroken', 'orange'],
   accident: ['Ongeval', 'red'], breakdown: ['Pechgeval', 'orange'], event: ['Evenement', 'grey'], works: ['Werkzaamheden', 'grey'],
 };
-const fmtDay = (d) => d.toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short', timeZone: TZ });
+const fmtDay = (d) => d.toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short', ...(ymd(d).slice(0, 4) !== ymd(new Date()).slice(0, 4) ? { year: 'numeric' } : {}), timeZone: TZ });
 function dayText(d, now) {
   if (ymd(d) === ymd(now)) return 'vandaag';
   if (ymd(d) === ymd(addMin(atLocal(ymd(now), '12:00'), 1440))) return 'morgen';
@@ -1282,15 +1287,15 @@ function drawVariants(an, now) {
   card.hidden = an.results.length < 2;
   if (card.hidden) return;
   const sel = an.sel.a;
-  setText($('varNote'), an.isPinned ? 'Zelf gekozen' : sel.best.isNow ? 'Als je nu vertrekt'
-    : sel.plan.today ? `Bij vertrek om ${fmtTime(an.T)}` : `${dayName(sel.plan.day, now)} om ${fmtTime(an.T)}`);
+  setText($('varNote'), (an.isPinned ? 'Zelf gekozen, ' : '') + (sel.best.isNow ? 'Als je nu vertrekt'
+    : sel.plan.today ? `${an.isPinned ? 'bij' : 'Bij'} vertrek om ${fmtTime(an.T)}` : `${dayName(sel.plan.day, now)} om ${fmtTime(an.T)}`));
   setHTML($('vars'), an.results.map((x) => {
     const v = x.view, o = x.atT;
     const bits = [`${(v.distanceM / 1000).toFixed(1).replace('.', ',')} km`];
     if (x.a.live && v.totals.delaySec >= 60) bits.push(`nu ${Math.round(v.totals.delaySec / 60)} min vertraging`);
     const n = v.works.filter((w) => activeAt(w, now)).length;
     if (n) bits.push(`${n} ${n === 1 ? 'melding' : 'meldingen'}`);
-    const tag = !o.blocked && x === an.fastest ? '<span class="tag">Snelst</span>' : '';
+    const tag = !x.a.best.blocked && x === an.best ? '<span class="tag">Snelst</span>' : '';
     return `<li><button type="button" class="var${o.blocked ? ' closed' : ''}" data-variant="${esc(v.name)}" aria-pressed="${x === an.sel}">
       <span class="n">${esc(cap1(v.name))}${tag}</span>
       <span class="m">${esc(bits.join(', '))}</span>
@@ -1362,7 +1367,8 @@ function loadLeaflet() {
     document.head.appendChild(css);
     const js = document.createElement('script');
     js.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
-    js.onload = res; js.onerror = rej;
+    js.onload = res;
+    js.onerror = () => { css.remove(); js.remove(); rej(new Error('leaflet')); };
     document.head.appendChild(js);
   });
   return leafletP;
@@ -1500,7 +1506,8 @@ function renderToday() {
   const ageMin = Math.round(a.age);
   const mAt = new Date(s.measuredAt);
   const when = ymd(mAt) === ymd(now) ? fmtTime(mAt) : `${fmtDay(mAt)} ${fmtTime(mAt)}`;
-  if (!fetching) setText($('age'), `Meting ${when}` + (ymd(mAt) !== ymd(now) ? '' : ageMin >= 90 ? `, ${Math.round(ageMin / 60)} uur oud` : ageMin >= 1 ? `, ${ageMin} min oud` : ''));
+  if (offline) setText($('age'), `Geen verbinding, laatste meting ${when}`);
+  else if (!fetching) setText($('age'), `Meting ${when}` + (ymd(mAt) !== ymd(now) ? '' : ageMin >= 90 ? `, ${Math.round(ageMin / 60)} uur oud` : ageMin >= 1 ? `, ${ageMin} min oud` : ''));
   $('age').classList.toggle('stale', !a.live && !a.noSegments);
 }
 
@@ -1521,6 +1528,7 @@ function showEmpty(empty) {
 }
 
 function showError() {
+  document.querySelectorAll('[data-needs-route]').forEach((el) => { if (el.id !== 'heroBox') el.hidden = true; });
   setTone(document.documentElement, 'grey');
   setText($('level'), 'Geen verbinding');
   setText($('advice'), 'Kon de gegevens niet laden');

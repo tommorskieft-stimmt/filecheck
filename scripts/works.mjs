@@ -71,10 +71,10 @@ export function parseWorks(xml, bbox, now = Date.now()) {
       for (const [a, b] of near) { const last = merged.at(-1); if (last && a <= last[1]) last[1] = Math.max(last[1], b); else merged.push([a, b]); }
       periods = merged.slice(0, 60).map(([a, b]) => [new Date(a).toISOString(), Number.isFinite(b) ? new Date(b).toISOString() : null]);
     }
-    if (/<sit:validityStatus>suspended/.test(part)) continue;
+    if (/validityStatus>suspended/.test(part)) continue;
 
-    const comments = [...new Set([...part.matchAll(/<sit:comment>[\s\S]*?<com:value(?:\s[^>]*)?>([^<]*)</g)].map((m) => decode(m[1]).replace(/\s+/g, ' ').trim()).filter(Boolean))];
-    const mgmt = [...part.matchAll(/<sit:\w*(?:ManagementType|MaintenanceType|WorkType)>([^<]+)/g)].map((m) => m[1]);
+    const comments = [...new Set([...part.matchAll(/<(?:\w+:)?comment>[\s\S]*?<(?:\w+:)?value(?:\s[^>]*)?>([^<]*)</g)].map((m) => decode(m[1]).replace(/\s+/g, ' ').trim()).filter(Boolean))];
+    const mgmt = [...part.matchAll(/<(?:\w+:)?\w*(?:ManagementType|MaintenanceType|WorkType)>([^<]+)/g)].map((m) => m[1]);
     const text = (comments.join(' ') + ' ' + mgmt.join(' ')).toLowerCase();
     const kind = kindOf(types, text);
 
@@ -94,10 +94,10 @@ export function parseWorks(xml, bbox, now = Date.now()) {
 
     const useful = comments.filter((c) => !GENERIC.test(c));
     const clean = (c) => c.replace(/\s*\(\d{4,}\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
-    const source = ((part.match(/sourceName>[\s\S]*?<com:value(?:\s[^>]*)?>([^<]+)/) || [])[1] || '').replace(/\s*\[.*\]$/, '').trim();
+    const source = ((part.match(/sourceName>[\s\S]*?<(?:\w+:)?value(?:\s[^>]*)?>([^<]+)/) || [])[1] || '').replace(/\s*\[.*\]$/, '').trim();
     const title = useful[0] ? clean(useful[0]).slice(0, 140) : null;
     const detail = useful[1] ? clean(useful[1]).slice(0, 260) : null;
-    const delaySec = Math.max(0, ...[...part.matchAll(/<sit:delayTimeValue>([\d.]+)/g)].map((m) => Number(m[1])));
+    const delaySec = Math.max(0, ...[...part.matchAll(/delayTimeValue>([\d.]+)/g)].map((m) => Number(m[1])));
 
     out.push({
       id: id.replace(/_WWA$/, ''),
